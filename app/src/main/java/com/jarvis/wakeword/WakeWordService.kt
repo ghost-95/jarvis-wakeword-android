@@ -66,7 +66,6 @@ class WakeWordService : Service() {
 
 android.util.Log.i(TAG, "Wake-word detection engine started")
                 }
-            }
         } catch (e: Exception) {
             android.util.Log.e(
                 "JARVIS",
