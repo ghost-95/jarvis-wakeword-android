@@ -1,0 +1,14 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+*.aar
+wakeword-classes.jar
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+.venv/
+__pycache__/
