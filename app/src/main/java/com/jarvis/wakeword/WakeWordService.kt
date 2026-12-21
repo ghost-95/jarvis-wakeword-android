@@ -13,6 +13,7 @@ import com.openwakeword.OpenWakeWord
 
 class WakeWordService : Service() {
 
+    private val TAG = "JARVIS_WAKE"
     private var detector: OpenWakeWord? = null
 
     companion object {
@@ -33,6 +34,8 @@ class WakeWordService : Service() {
         startId: Int
     ): Int {
         try {
+            android.util.Log.i(TAG, "Wake-word service started")
+
             val notification = buildNotification(
                 "Listening for Hey JARVIS"
             )
@@ -54,8 +57,14 @@ class WakeWordService : Service() {
                     .setDebounceMs(2000L)
                     .build()
 
+                android.util.Log.i(TAG, "HEY_JARVIS model initialized successfully")
+
                 detector?.start { score ->
-                    showDetectedNotification(score)
+    android.util.Log.i(TAG, "HEY_JARVIS DETECTED! Score: $score")
+    showDetectedNotification(score)
+}
+
+android.util.Log.i(TAG, "Wake-word detection engine started")
                 }
             }
         } catch (e: Exception) {
