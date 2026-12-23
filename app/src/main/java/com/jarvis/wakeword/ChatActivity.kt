@@ -40,6 +40,10 @@ class ChatActivity : Activity() {
     }
 
     private lateinit var voiceStatus: TextView
+    private lateinit var chatRoot: LinearLayout
+    private lateinit var voiceModeView: VoiceModeView
+    private var voiceUiVisible = false
+    private var pendingVoiceUi = false
 
     private val voiceStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -48,6 +52,20 @@ class ChatActivity : Activity() {
             val state = intent.getStringExtra(WakeWordService.EXTRA_STATE) ?: return
             if (::reactor.isInitialized) reactor.setMode(state)
             val detail = intent.getStringExtra(WakeWordService.EXTRA_TEXT).orEmpty()
+            val level = intent.getFloatExtra(WakeWordService.EXTRA_LEVEL, 0f)
+
+            if (state == WakeWordService.STATE_LISTENING ||
+                state == WakeWordService.STATE_THINKING ||
+                state == WakeWordService.STATE_SPEAKING) {
+                showVoiceMode()
+            }
+
+            if (::voiceModeView.isInitialized && voiceUiVisible) {
+                voiceModeView.update(state, detail, level)
+            }
+            if (state == WakeWordService.STATE_STOPPED && voiceUiVisible) {
+                showChatMode()
+            }
 
             voiceStatus.text = when (state) {
                 WakeWordService.STATE_STANDBY ->
@@ -411,8 +429,8 @@ class ChatActivity : Activity() {
         root.addView(header)
 
         reactor = ReactorView(this)
-        root.addView(reactor, LinearLayout.LayoutParams(-1, dp(190)).apply {
-            topMargin = dp(18)
+        root.addView(reactor, LinearLayout.LayoutParams(-1, dp(58)).apply {
+            topMargin = dp(4)
         })
 
         voiceStatus = TextView(this).apply {
@@ -474,6 +492,7 @@ class ChatActivity : Activity() {
             addView(button("＋", "#102A3B") { chooseAttachment() }, spaced())
             addView(input, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("🎤", "#102A3B") {
+                pendingVoiceUi = true
                 startVoice(WakeWordService.ACTION_TALK)
             }, spaced())
             addView(button("➤", "#075A91") {
@@ -489,7 +508,8 @@ class ChatActivity : Activity() {
 
         root.addView(fileLabel)
         root.addView(bar)
-        setContentView(root)
+        chatRoot = root
+        setContentView(chatRoot)
 
         tts = TextToSpeech(this) { }
         runStartupDiagnostics()
@@ -619,6 +639,48 @@ class ChatActivity : Activity() {
         }.start()
     }
 
+    private fun showVoiceMode() {
+        if (!::chatRoot.isInitialized || isFinishing || isDestroyed) return
+
+        if (!::voiceModeView.isInitialized) {
+            voiceModeView = VoiceModeView(
+                this,
+                onInterrupt = {
+                    sendVoiceAction(WakeWordService.ACTION_INTERRUPT)
+                },
+                onEnd = {
+                    sendVoiceAction(WakeWordService.ACTION_STOP)
+                    showChatMode()
+                }
+            )
+        }
+
+        if (!voiceUiVisible) {
+            voiceUiVisible = true
+            setContentView(voiceModeView)
+        }
+    }
+
+    private fun showChatMode() {
+        if (!::chatRoot.isInitialized || isFinishing || isDestroyed) return
+        voiceUiVisible = false
+        setContentView(chatRoot)
+    }
+
+    private fun sendVoiceAction(action: String) {
+        try {
+            startForegroundService(
+                Intent(this, WakeWordService::class.java).setAction(action)
+            )
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Voice control failed: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun startVoice(action: String?) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -626,12 +688,20 @@ class ChatActivity : Activity() {
         }
         tts?.stop()
         startForegroundService(Intent(this, WakeWordService::class.java).setAction(action))
+        if (action == WakeWordService.ACTION_TALK) {
+            pendingVoiceUi = false
+            showVoiceMode()
+        }
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            startVoice(null)
+            if (pendingVoiceUi) {
+                startVoice(WakeWordService.ACTION_TALK)
+            } else {
+                startVoice(null)
+            }
         }
     }
 
