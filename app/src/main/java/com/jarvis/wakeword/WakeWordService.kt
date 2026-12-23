@@ -59,10 +59,7 @@ class WakeWordService : Service() {
 
                 android.util.Log.i(TAG, "HEY_JARVIS model initialized successfully")
 
-                detector?.start { score ->
-    android.util.Log.i(TAG, "HEY_JARVIS DETECTED! Score: $score")
-    showDetectedNotification(score)
-}
+                startListening()
 
 android.util.Log.i(TAG, "Wake-word detection engine started")
                 }
@@ -76,6 +73,37 @@ android.util.Log.i(TAG, "Wake-word detection engine started")
         }
 
         return START_NOT_STICKY
+    }
+
+    private var busy = false
+
+    private fun startListening() {
+        detector?.start { score ->
+            if (!busy) {
+                busy = true
+                showDetectedNotification(score)
+                detector?.stop()
+                talkToJarvis()
+            }
+        }
+    }
+
+    private fun talkToJarvis() {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread {
+            try {
+                java.net.Socket("127.0.0.1", 8765).use { socket ->
+                    socket.getOutputStream().write("WAKE".toByteArray())
+                    socket.getInputStream().bufferedReader().readLine()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "Could not reach Termux", e)
+            }
+            main.post {
+                busy = false
+                startListening()
+            }
+        }.start()
     }
 
     private fun createNotificationChannels() {
