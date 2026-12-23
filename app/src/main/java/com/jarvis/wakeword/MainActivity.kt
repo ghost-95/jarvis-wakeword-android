@@ -61,6 +61,7 @@ class MainActivity : Activity() {
         layout.addView(stopButton)
 
         setContentView(layout)
+        requestPermissionsForWakeWord()
     }
 
     private fun requestPermissionsForWakeWord() {
@@ -71,6 +72,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+
+        permissions.add("com.termux.permission.RUN_COMMAND")
 
         val missing = permissions.filter {
             ContextCompat.checkSelfPermission(this, it) !=
@@ -119,10 +122,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startTermuxListener() {
+        val home = "/data/data/com.termux/files/home"
+        val command = "termux-wake-lock; exec .venv/bin/python -u wake_listener.py >> $home/jarvis_listener.log 2>&1"
+        try {
+            val intent = Intent("com.termux.RUN_COMMAND").apply {
+                setClassName("com.termux", "com.termux.app.RunCommandService")
+                putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+                putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
+                putExtra("com.termux.RUN_COMMAND_WORKDIR", "$home/jarvis_7_0")
+                putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+            }
+            startService(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not start Termux: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun startWakeWordService() {
         try {
             val intent = Intent(this, WakeWordService::class.java)
             ContextCompat.startForegroundService(this, intent)
+            startTermuxListener()
             status.text = "Starting Hey JARVIS detection..."
         } catch (e: Exception) {
             status.text = "Could not start: ${e.message}"
