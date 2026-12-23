@@ -35,6 +35,13 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x ./gradlew
 
+      - name: Use my signing key
+        env:
+          KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          test -n "$KEYSTORE"
+          echo "$KEYSTORE" | base64 -d > app/debug.keystore
+
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug
 

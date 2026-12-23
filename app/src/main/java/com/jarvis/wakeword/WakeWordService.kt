@@ -8,46 +8,66 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import com.openwakeword.OpenWakeWord
 
 class WakeWordService : Service() {
 
-    private val TAG = "JARVIS_WAKE"
-    private var detector: OpenWakeWord? = null
-
     companion object {
-        private const val CHANNEL_ID = "jarvis_wakeword_channel"
-        private const val ALERT_CHANNEL_ID = "jarvis_detection_channel"
-        private const val NOTIFICATION_ID = 7001
-        private const val ALERT_ID = 7002
+        const val ACTION_TALK = "com.jarvis.TALK"
+        private const val CHANNEL_ID = "jarvis_listening"
+        private const val TAG = "JARVIS"
     }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var detector: OpenWakeWord? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var afterSpeech: (() -> Unit)? = null
+    private var talking = false
+    private var destroyed = false
+    private var misses = 0
 
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannels()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "JARVIS Listening", NotificationManager.IMPORTANCE_LOW)
+        )
+        tts = TextToSpeech(this) { }
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) = finishedSpeaking()
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) = finishedSpeaking()
+        })
     }
 
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
-            android.util.Log.i(TAG, "Wake-word service started")
-
-            val notification = buildNotification(
-                "Listening for Hey JARVIS"
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, ChatActivity::class.java), PendingIntent.FLAG_IMMUTABLE
             )
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
+            val notification = Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("J.A.R.V.I.S")
+                .setContentText("Listening for Hey JARVIS")
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= 30) {
+                startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
-                startForeground(NOTIFICATION_ID, notification)
+                startForeground(1, notification)
             }
 
             if (detector == null) {
@@ -56,125 +76,106 @@ class WakeWordService : Service() {
                     .setThreshold(0.5f)
                     .setDebounceMs(2000L)
                     .build()
-
-                android.util.Log.i(TAG, "HEY_JARVIS model initialized successfully")
-
-                startListening()
-
-android.util.Log.i(TAG, "Wake-word detection engine started")
-                }
+                if (intent?.action != ACTION_TALK) waitForWakeWord()
+            }
+            if (intent?.action == ACTION_TALK) startTalking()
         } catch (e: Exception) {
-            android.util.Log.e(
-                "JARVIS",
-                "Wake-word service failed",
-                e
-            )
+            Log.e(TAG, "Service failed", e)
+            Brain.show("Could not start listening: ${e.message}")
             stopSelf()
         }
-
         return START_NOT_STICKY
     }
 
-    private var busy = false
+    private fun waitForWakeWord() {
+        if (destroyed) return
+        talking = false
+        detector?.start { _ -> startTalking() }
+    }
 
-    private fun startListening() {
-        detector?.start { score ->
-            if (!busy) {
-                busy = true
-                showDetectedNotification(score)
-                detector?.stop()
-                talkToJarvis()
-            }
+    private fun startTalking() {
+        if (talking || destroyed) return
+        talking = true
+        misses = 0
+        detector?.stop()
+        say("Yes?") { listen() }
+    }
+
+    private fun say(text: String, then: () -> Unit) {
+        if (destroyed) return
+        afterSpeech = then
+        val result = tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis")
+        if (result != TextToSpeech.SUCCESS) finishedSpeaking()
+    }
+
+    private fun finishedSpeaking() {
+        main.post {
+            val next = afterSpeech
+            afterSpeech = null
+            if (!destroyed) next?.invoke()
         }
     }
 
-    private fun talkToJarvis() {
-        val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun listen() {
+        recognizer?.destroy()
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Brain.show("Speech recognition is unavailable on this phone.")
+            waitForWakeWord()
+            return
+        }
+        val current = SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer = current
+        current.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: Bundle?) {
+                val words = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (words.isNullOrBlank()) missed() else heard(words)
+            }
+
+            override fun onError(error: Int) = missed()
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        current.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+        )
+    }
+
+    private fun missed() {
+        misses++
+        if (misses < 2) main.postDelayed({ if (!destroyed) listen() }, 300)
+        else waitForWakeWord()
+    }
+
+    private fun heard(words: String) {
+        misses = 0
+        if (words.lowercase() in listOf("stop", "stop listening", "cancel")) {
+            waitForWakeWord()
+            return
+        }
         Thread {
-            try {
-                java.net.Socket("127.0.0.1", 8765).use { socket ->
-                    socket.getOutputStream().write("WAKE".toByteArray())
-                    socket.getInputStream().bufferedReader().readLine()
-                }
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "Could not reach Termux", e)
-            }
-            main.post {
-                busy = false
-                startListening()
-            }
+            val answer = Brain.reply(this, words)
+            main.post { say(answer) { listen() } }
         }.start()
     }
 
-    private fun createNotificationChannels() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager =
-                getSystemService(NotificationManager::class.java)
-
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "JARVIS Listening",
-                    NotificationManager.IMPORTANCE_LOW
-                )
-            )
-
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    ALERT_CHANNEL_ID,
-                    "JARVIS Detection Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-                )
-            )
-        }
-    }
-
-    private fun buildNotification(message: String): Notification {
-        val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
-        )
-
-        return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("J.A.R.V.I.S")
-            .setContentText(message)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentIntent(openApp)
-            .setOngoing(true)
-            .build()
-    }
-
-    private fun showDetectedNotification(score: Float) {
-        val manager =
-            getSystemService(NotificationManager::class.java)
-
-        val alert = Notification.Builder(this, ALERT_CHANNEL_ID)
-            .setContentTitle("Hey JARVIS detected!")
-            .setContentText(
-                "Wake-word confidence: ${"%.2f".format(score)}"
-            )
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setAutoCancel(true)
-            .build()
-
-        manager.notify(ALERT_ID, alert)
-    }
-
     override fun onDestroy() {
+        destroyed = true
+        main.removeCallbacksAndMessages(null)
+        recognizer?.destroy()
+        tts?.shutdown()
         detector?.stop()
         detector?.release()
         detector = null
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
-
         super.onDestroy()
     }
 
