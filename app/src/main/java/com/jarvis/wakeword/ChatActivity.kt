@@ -122,27 +122,54 @@ class ChatActivity : Activity() {
 
     private fun render() {
         chat.removeAllViews()
+        if (Brain.log.isEmpty()) {
+            chat.addView(TextView(this).apply {
+                text = "Your personal assistant, ready when you are.\n\nAsk anything or start a voice conversation."
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(139, 165, 187))
+                setPadding(dp(28), dp(34), dp(28), dp(34))
+                setLineSpacing(dp(5).toFloat(), 1f)
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         Brain.log.forEach { line ->
             val mine = line.startsWith("YOU: ")
-            val bubble = TextView(this).apply {
-                text = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
-                textSize = currentFontSize()
-                typeface = currentFont()
-                setTextColor(Color.WHITE)
-                setTextIsSelectable(true)
-                background = shape(if (mine) "#1565C0" else "#1E2A38")
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                maxWidth = resources.displayMetrics.widthPixels * 4 / 5
+            val message = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
+            val column = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (mine) Gravity.END else Gravity.START
+                setPadding(dp(2), dp(7), dp(2), dp(7))
             }
-            chat.addView(bubble, spaced().apply {
+            column.addView(TextView(this).apply {
+                text = if (mine) "YOU" else "J.A.R.V.I.S."
+                textSize = 10f
+                letterSpacing = 0.16f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(if (mine) Color.rgb(117, 174, 220) else Color.rgb(83, 213, 245))
+                setPadding(dp(5), dp(2), dp(5), dp(5))
                 gravity = if (mine) Gravity.END else Gravity.START
             })
+            column.addView(TextView(this).apply {
+                text = message
+                textSize = currentFontSize()
+                typeface = currentFont()
+                setTextColor(Color.rgb(229, 240, 249))
+                setTextIsSelectable(true)
+                setLineSpacing(dp(3).toFloat(), 1.02f)
+                background = GradientDrawable().apply {
+                    setColor(if (mine) Color.rgb(19, 54, 82) else Color.rgb(17, 29, 43))
+                    cornerRadius = dp(19).toFloat()
+                    if (!mine) setStroke(dp(1), Color.rgb(30, 61, 80))
+                }
+                setPadding(dp(15), dp(12), dp(15), dp(12))
+                maxWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+            })
+            chat.addView(column, LinearLayout.LayoutParams(-1, -2))
         }
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
-
-    private fun currentFont(): android.graphics.Typeface {
+        private fun currentFont(): android.graphics.Typeface {
         val prefs = Brain.prefs(this)
         val name = prefs.getString("jarvis_font", "sans-serif-condensed") ?: "sans-serif-condensed"
         return android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)
@@ -270,32 +297,105 @@ class ChatActivity : Activity() {
             .show()
     }
     private fun showMenu() {
-        val items = arrayOf(
-            "New conversation",
-            "Memory",
-            "Research",
-            "Phone tools",
-            "Appearance and fonts",
-            "Settings"
-        )
-        AlertDialog.Builder(this)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> {
-                        Brain.log.clear()
-                        render()
-                    }
-                    1 -> Toast.makeText(this, "Memory is available through JARVIS chat.", Toast.LENGTH_SHORT).show()
-                    2 -> send("Open research mode.", null)
-                    3 -> send("Show available phone tools.", null)
-                    4 -> showAppearance()
-                    5 -> showSettings()
-                }
+        val popup = android.widget.PopupWindow(this)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(22), dp(14), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(8, 18, 30))
+                cornerRadii = floatArrayOf(0f, 0f, dp(22).toFloat(), dp(22).toFloat(),
+                    dp(22).toFloat(), dp(22).toFloat(), 0f, 0f)
+                setStroke(dp(1), Color.rgb(34, 73, 98))
             }
-            .show()
+        }
+        panel.addView(TextView(this).apply {
+            text = "J.A.R.V.I.S."
+            textSize = 21f
+            letterSpacing = 0.15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(112, 224, 255))
+        })
+        panel.addView(TextView(this).apply {
+            text = "PERSONAL AI ASSISTANT"
+            textSize = 9f
+            letterSpacing = 0.18f
+            setTextColor(Color.rgb(112, 143, 166))
+            setPadding(0, dp(4), 0, dp(22))
+        })
+
+        fun section(label: String) {
+            panel.addView(TextView(this).apply {
+                text = label.uppercase()
+                textSize = 10f
+                letterSpacing = 0.14f
+                setTextColor(Color.rgb(80, 155, 187))
+                setPadding(dp(8), dp(13), dp(8), dp(7))
+            })
+        }
+        fun item(icon: String, label: String, detail: String = "", action: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(11), dp(8), dp(11))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(13, 29, 44))
+                    cornerRadius = dp(13).toFloat()
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { popup.dismiss(); action() }
+            }
+            row.addView(TextView(this).apply {
+                text = icon
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(96, 213, 246))
+            }, LinearLayout.LayoutParams(dp(36), dp(38)))
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), 0, 0, 0)
+            }
+            labels.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(Color.rgb(226, 239, 249))
+            })
+            if (detail.isNotBlank()) labels.addView(TextView(this).apply {
+                text = detail
+                textSize = 10f
+                setTextColor(Color.rgb(119, 148, 169))
+                setPadding(0, dp(3), 0, 0)
+            })
+            row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(6)
+            })
+        }
+
+        section("Workspace")
+        item("＋", "New conversation", "Start with a clean chat") {
+            Brain.log.clear()
+            render()
+        }
+        item("◈", "Memory", "What JARVIS remembers") { send("Show my saved memories.", null) }
+        item("⌕", "Research", "Search and verify information") { send("Open research mode.", null) }
+        item("▣", "Phone tools", "Available Android actions") { send("Show available phone tools.", null) }
+        section("Personalization")
+        item("Aa", "Appearance", "Fonts and text size") { showAppearance() }
+        item("⚙", "Settings", "AI keys, model and app options") { showSettings() }
+
+        popup.contentView = panel
+        popup.width = minOf(dp(320), (resources.displayMetrics.widthPixels * 0.86f).toInt())
+        popup.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        popup.isFocusable = true
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        popup.elevation = dp(24).toFloat()
+        popup.animationStyle = android.R.style.Animation_Activity
+        popup.showAtLocation(chatRoot, Gravity.START or Gravity.TOP, 0, 0)
     }
 
-    private fun runStartupDiagnostics() {
+        private fun runStartupDiagnostics() {
         voiceStatus.text = "◉  RUNNING STARTUP DIAGNOSTICS…"
         voiceStatus.postDelayed({
             val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -483,7 +583,11 @@ class ChatActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#7895AC"))
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = shape("#142536")
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(13, 27, 41))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.rgb(35, 73, 96))
+            }
         }
 
         val bar = LinearLayout(this).apply {
@@ -741,6 +845,15 @@ class ChatActivity : Activity() {
         val prefs = Brain.prefs(this)
         fun field(label: String, value: String?, secret: Boolean) = EditText(this).apply {
             hint = label
+            textSize = 14f
+            setTextColor(Color.rgb(232, 243, 250))
+            setHintTextColor(Color.rgb(119, 148, 169))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(14, 30, 45))
+                cornerRadius = dp(13).toFloat()
+                setStroke(dp(1), Color.rgb(38, 77, 99))
+            }
             if (secret) inputType =
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(value)
@@ -750,7 +863,7 @@ class ChatActivity : Activity() {
         val model = field("Model", prefs.getString("model", "gemini-3.5-flash-lite"), false)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 0)
+            setPadding(dp(18), dp(14), dp(18), dp(8))
             addView(gemini)
             addView(tavily)
             addView(model)
