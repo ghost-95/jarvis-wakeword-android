@@ -3,13 +3,17 @@ package com.jarvis.wakeword
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
@@ -38,6 +42,7 @@ class ChatActivity : Activity() {
     private lateinit var fileLabel: TextView
     private var attachment: Attachment? = null
     private var tts: TextToSpeech? = null
+    private var photoUri: Uri? = null
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
@@ -83,6 +88,8 @@ class ChatActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Brain.load(applicationContext)
+        photoUri = savedInstanceState?.getString("photo")?.let { Uri.parse(it) }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -133,7 +140,8 @@ class ChatActivity : Activity() {
         }
         val bar = LinearLayout(this).apply {
             gravity = Gravity.BOTTOM
-            addView(button("📎", "#37474F") { pickFile() }, spaced())
+            isBaselineAligned = false // stops the round buttons being cut off
+            addView(button("📎", "#37474F") { chooseAttachment() }, spaced())
             addView(input, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button("🎤", "#37474F") { startVoice(WakeWordService.ACTION_TALK) }, spaced())
             addView(button("➤", "#1565C0") {
@@ -168,6 +176,70 @@ class ChatActivity : Activity() {
         fileLabel.visibility = if (file == null) View.GONE else View.VISIBLE
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        photoUri?.let { outState.putString("photo", it.toString()) }
+    }
+
+    private fun chooseAttachment() {
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("Take a photo", "Choose a file")) { _, choice ->
+                if (choice == 0) takePhoto() else pickFile()
+            }
+            .show()
+    }
+
+    private fun takePhoto() {
+        if (Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(this, "Camera needs Android 10 or later.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "jarvis-${System.currentTimeMillis()}.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+            photoUri = uri
+            startActivityForResult(
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
+                4
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not open the camera.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Shrinks large pictures so they upload quickly, keeping them upright. */
+    private fun shrink(uri: Uri): ByteArray {
+        val source = ImageDecoder.createSource(contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val largest = maxOf(info.size.width, info.size.height)
+            if (largest > 1600) {
+                decoder.setTargetSize(
+                    info.size.width * 1600 / largest, info.size.height * 1600 / largest
+                )
+            }
+        }
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return out.toByteArray()
+    }
+
+    private fun attachInBackground(uri: Uri) {
+        // Cloud files and photos can be slow to read
+        Thread {
+            val result = runCatching { readFile(uri) }
+            runOnUiThread {
+                result.onSuccess { attach(it) }.onFailure {
+                    Toast.makeText(this, it.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     private fun pickFile() {
         val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -180,6 +252,11 @@ class ChatActivity : Activity() {
         var name = "file"
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+        val mime = contentResolver.getType(uri) ?: ""
+        if (mime.startsWith("image/") && Build.VERSION.SDK_INT >= 28) {
+            val picture = Base64.encodeToString(shrink(uri), Base64.NO_WRAP)
+            return Attachment(name, "image/jpeg", picture, null)
+        }
         val limit = 4 * 1024 * 1024
         val bytes = contentResolver.openInputStream(uri)!!.use { stream ->
             val out = ByteArrayOutputStream()
@@ -192,7 +269,6 @@ class ChatActivity : Activity() {
             }
             out.toByteArray()
         }
-        val mime = contentResolver.getType(uri) ?: ""
         if (mime.startsWith("image/") || mime == "application/pdf") {
             return Attachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP), null)
         }
@@ -295,16 +371,15 @@ class ChatActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val file = data?.data
+        if (requestCode == 4) {
+            val photo = photoUri ?: return
+            photoUri = null
+            if (resultCode == RESULT_OK) attachInBackground(photo)
+            else contentResolver.delete(photo, null, null) // remove the empty entry
+            return
+        }
         if (requestCode == 3 && resultCode == RESULT_OK && file != null) {
-            // Cloud files can be slow, so read in the background
-            Thread {
-                val result = runCatching { readFile(file) }
-                runOnUiThread {
-                    result.onSuccess { attach(it) }.onFailure {
-                        Toast.makeText(this, it.message, Toast.LENGTH_LONG).show()
-                    }
-                }
-            }.start()
+            attachInBackground(file)
             return
         }
         if (requestCode != 2 || resultCode != RESULT_OK || file == null) return

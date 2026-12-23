@@ -174,7 +174,13 @@ class WakeWordService : Service() {
             missed()
             return
         }
+        // Drop a broken connection so the retry starts with a fresh one (11 = disconnected)
+        if (error == 11 || error == SpeechRecognizer.ERROR_CLIENT) {
+            recognizer?.destroy()
+            recognizer = null
+        }
         val reason = when (error) {
+            11 -> "The speech service disconnected. Please try again."
             SpeechRecognizer.ERROR_NETWORK,
             SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "I cannot reach the speech service. Check your internet."
             SpeechRecognizer.ERROR_AUDIO -> "There is a problem with the microphone."
