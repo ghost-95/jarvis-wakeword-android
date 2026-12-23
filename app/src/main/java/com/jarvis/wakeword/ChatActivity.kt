@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ContentValues
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -35,6 +38,34 @@ class ChatActivity : Activity() {
     companion object {
         var visible = false
     }
+
+    private lateinit var voiceStatus: TextView
+
+    private val voiceStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != WakeWordService.ACTION_STATUS) return
+
+            val state = intent.getStringExtra(WakeWordService.EXTRA_STATE) ?: return
+            val detail = intent.getStringExtra(WakeWordService.EXTRA_TEXT).orEmpty()
+
+            voiceStatus.text = when (state) {
+                WakeWordService.STATE_STANDBY ->
+                    "◉  JARVIS READY  ·  $detail"
+                WakeWordService.STATE_LISTENING ->
+                    if (detail.isBlank()) "◉  LISTENING…" else "◉  $detail"
+                WakeWordService.STATE_THINKING ->
+                    "✦  THINKING…"
+                WakeWordService.STATE_SPEAKING ->
+                    "♫  SPEAKING…  ·  Tap microphone to interrupt"
+                WakeWordService.STATE_STOPPED ->
+                    "○  VOICE SESSION STOPPED"
+                WakeWordService.STATE_ERROR ->
+                    "⚠  $detail"
+                else -> "JARVIS"
+            }
+        }
+    }
+
 
     private lateinit var chat: LinearLayout
     private lateinit var scroll: ScrollView
@@ -117,7 +148,10 @@ class ChatActivity : Activity() {
             addView(button("START", "#2E7D32") { startVoice(null) }, spaced())
             addView(button("STOP", "#C62828") {
                 tts?.stop()
-                stopService(Intent(this@ChatActivity, WakeWordService::class.java))
+                startForegroundService(
+                    Intent(this@ChatActivity, WakeWordService::class.java)
+                        .setAction(WakeWordService.ACTION_STOP)
+                )
             }, spaced())
             addView(button("⚙", "#37474F") { showSettings() }, spaced())
         }
@@ -156,6 +190,24 @@ class ChatActivity : Activity() {
         }
 
         root.addView(header)
+
+        voiceStatus = TextView(this).apply {
+            text = "◉  JARVIS READY"
+            textSize = 13f
+            setTextColor(Color.rgb(100, 190, 255))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = shape("#142230")
+        }
+        root.addView(
+            voiceStatus,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(48)
+            ).apply {
+                setMargins(0, dp(6), 0, dp(6))
+            }
+        )
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(fileLabel)
         root.addView(bar)
@@ -305,6 +357,19 @@ class ChatActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+
+        val filter = IntentFilter(WakeWordService.ACTION_STATUS)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(
+                voiceStatusReceiver,
+                filter,
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(voiceStatusReceiver, filter)
+        }
+
         Brain.onChange = { render() }
         Brain.onChange?.invoke()
     }
@@ -312,6 +377,12 @@ class ChatActivity : Activity() {
     override fun onPause() {
         visible = false
         Brain.onChange = null
+
+        try {
+            unregisterReceiver(voiceStatusReceiver)
+        } catch (_: Exception) {
+        }
+
         super.onPause()
     }
 

@@ -24,52 +24,102 @@ class WakeWordService : Service() {
 
     companion object {
         const val ACTION_TALK = "com.jarvis.TALK"
+        const val ACTION_INTERRUPT = "com.jarvis.INTERRUPT"
+        const val ACTION_STOP = "com.jarvis.STOP"
+
+        const val ACTION_STATUS = "com.jarvis.VOICE_STATUS"
+        const val EXTRA_STATE = "state"
+        const val EXTRA_TEXT = "text"
+        const val EXTRA_LEVEL = "level"
+
+        const val STATE_STANDBY = "standby"
+        const val STATE_LISTENING = "listening"
+        const val STATE_THINKING = "thinking"
+        const val STATE_SPEAKING = "speaking"
+        const val STATE_STOPPED = "stopped"
+        const val STATE_ERROR = "error"
+
         private const val CHANNEL_ID = "jarvis_listening"
         private const val TAG = "JARVIS"
     }
 
     private val main = Handler(Looper.getMainLooper())
+
     private var detector: OpenWakeWord? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var afterSpeech: (() -> Unit)? = null
+
     private var talking = false
     private var destroyed = false
     private var misses = 0
-    private var interruptible = false // true while an answer is being prepared or spoken
-    private var turn = 0 // changes on every new question, so late answers are dropped
+    private var interruptible = false
+    private var turn = 0
     private var utterance = ""
     private var utteranceCount = 0
+    private var lastPartial = ""
 
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "JARVIS Listening", NotificationManager.IMPORTANCE_LOW)
-        )
-        tts = TextToSpeech(this) { }
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) = finishedSpeaking(utteranceId)
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = finishedSpeaking(utteranceId)
-        })
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "JARVIS Listening",
+                    NotificationManager.IMPORTANCE_LOW
+                )
+            )
+
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                tts?.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            sendStatus(STATE_SPEAKING)
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            finishedSpeaking(utteranceId)
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            finishedSpeaking(utteranceId)
+                        }
+                    }
+                )
+            }
+        }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
         try {
             val open = PendingIntent.getActivity(
-                this, 0, Intent(this, ChatActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                this,
+                0,
+                Intent(this, ChatActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
+
             val notification = Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("J.A.R.V.I.S")
-                .setContentText("Listening for Hey JARVIS")
+                .setContentText("Voice assistant is active")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build()
+
             if (Build.VERSION.SDK_INT >= 30) {
-                startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                startForeground(
+                    1,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
             } else {
                 startForeground(1, notification)
             }
@@ -80,150 +130,385 @@ class WakeWordService : Service() {
                     .setThreshold(0.4f)
                     .setDebounceMs(2000L)
                     .build()
-                if (intent?.action != ACTION_TALK) waitForWakeWord()
             }
-            if (intent?.action == ACTION_TALK) startTalking()
+
+            when (intent?.action) {
+                ACTION_STOP -> stopVoiceSession()
+                ACTION_INTERRUPT -> interruptAndListen()
+                ACTION_TALK -> {
+                    if (talking) interruptAndListen() else startTalking()
+                }
+                else -> {
+                    if (!talking) waitForWakeWord()
+                }
+            }
+
         } catch (e: Exception) {
             Log.e(TAG, "Service failed", e)
+            sendStatus(STATE_ERROR, "Could not start listening: ${e.message}")
             Brain.show("Could not start listening: ${e.message}")
             stopSelf()
         }
+
         return START_NOT_STICKY
+    }
+
+    private fun sendStatus(
+        state: String,
+        text: String = "",
+        level: Float = 0f
+    ) {
+        if (destroyed) return
+
+        val intent = Intent(ACTION_STATUS).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_STATE, state)
+            putExtra(EXTRA_TEXT, text)
+            putExtra(EXTRA_LEVEL, level.coerceIn(0f, 1f))
+        }
+
+        sendBroadcast(intent)
     }
 
     private fun waitForWakeWord() {
         if (destroyed) return
+
         talking = false
         interruptible = false
+        afterSpeech = null
+        sendStatus(STATE_STANDBY, "Say Hey JARVIS to begin")
         listenForWakeWord()
     }
 
     private fun listenForWakeWord() {
-        detector?.start { _ -> startTalking() }
+        if (destroyed) return
+
+        try {
+            detector?.start {
+                main.post {
+                    if (!destroyed) startTalking()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Wake-word listener failed", e)
+            sendStatus(STATE_ERROR, "Wake-word listener unavailable")
+        }
     }
 
     private fun startTalking() {
         if (destroyed || (talking && !interruptible)) return
+
         talking = true
         interruptible = false
         misses = 0
         turn++
+
         detector?.stop()
+        recognizer?.cancel()
+        recognizer?.destroy()
+        recognizer = null
+
         afterSpeech = null
         tts?.stop()
-        say("Yes?") { listen() }
+
+        sendStatus(STATE_SPEAKING, "Yes?")
+        say("Yes?") {
+            listen()
+        }
+    }
+
+    private fun interruptAndListen() {
+        if (destroyed) return
+
+        turn++
+        talking = true
+        interruptible = false
+        misses = 0
+        afterSpeech = null
+
+        detector?.stop()
+
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        recognizer = null
+        tts?.stop()
+
+        sendStatus(STATE_LISTENING, "Interrupted. I'm listening.")
+        listen()
+    }
+
+    private fun stopVoiceSession() {
+        turn++
+        talking = false
+        interruptible = false
+        afterSpeech = null
+
+        detector?.stop()
+
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        recognizer = null
+        tts?.stop()
+
+        sendStatus(STATE_STOPPED, "Voice session stopped")
+        stopSelf()
     }
 
     private fun say(text: String, then: () -> Unit) {
         if (destroyed) return
+
         afterSpeech = then
         val id = "jarvis-${++utteranceCount}"
         utterance = id
-        val result = tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), id)
-        if (result != TextToSpeech.SUCCESS) finishedSpeaking(id)
+
+        sendStatus(STATE_SPEAKING, text)
+
+        val result = tts?.speak(
+            text.take(3000),
+            TextToSpeech.QUEUE_FLUSH,
+            Brain.speechParams(this),
+            id
+        )
+
+        if (result != TextToSpeech.SUCCESS) {
+            finishedSpeaking(id)
+        }
     }
 
     private fun finishedSpeaking(id: String?) {
         main.post {
-            if (id != utterance) return@post // an older, interrupted sentence
+            if (id != utterance) return@post
+
             val next = afterSpeech
             afterSpeech = null
+
             if (!destroyed) next?.invoke()
         }
     }
 
     private fun listen() {
-        recognizer?.destroy()
+        if (destroyed) return
+
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        recognizer = null
+
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Brain.show("Speech recognition is unavailable on this phone.")
+            val message = "Speech recognition is unavailable on this phone."
+            Brain.show(message)
+            sendStatus(STATE_ERROR, message)
             waitForWakeWord()
             return
         }
+
+        sendStatus(STATE_LISTENING, "Listening…")
+
         val current = SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = current
-        current.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle?) {
-                val words = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                if (words.isNullOrBlank()) missed() else heard(words)
-            }
 
-            override fun onError(error: Int) = failed(error)
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        current.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(
+        current.setRecognitionListener(
+            object : RecognitionListener {
+
+                override fun onReadyForSpeech(params: Bundle?) {
+                    sendStatus(STATE_LISTENING, "Listening…")
+                }
+
+                override fun onBeginningOfSpeech() {
+                    sendStatus(STATE_LISTENING, "Hearing you…")
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    sendStatus(STATE_LISTENING, lastPartial, level)
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val words = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+
+                    if (words.isNotBlank()) {
+                        lastPartial = words
+                        sendStatus(STATE_LISTENING, words)
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val words = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+
+                    lastPartial = ""
+
+                    if (words.isNullOrBlank()) {
+                        missed()
+                    } else {
+                        heard(words)
+                    }
+                }
+
+                override fun onError(error: Int) {
+                    failed(error)
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    sendStatus(STATE_THINKING, "Processing your request…")
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            }
+        )
+
+        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-        )
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+
+        current.startListening(speechIntent)
     }
 
     private fun failed(error: Int) {
-        // Silence or unclear speech is normal, so just try again
-        if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+        if (
+            error == SpeechRecognizer.ERROR_NO_MATCH ||
             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         ) {
             missed()
             return
         }
-        // Drop a broken connection so the retry starts with a fresh one (11 = disconnected)
-        if (error == 11 || error == SpeechRecognizer.ERROR_CLIENT) {
-            recognizer?.destroy()
+
+        if (
+            error == 11 ||
+            error == SpeechRecognizer.ERROR_CLIENT
+        ) {
+            try {
+                recognizer?.destroy()
+            } catch (_: Exception) {
+            }
             recognizer = null
         }
+
         val reason = when (error) {
             11 -> "The speech service disconnected. Please try again."
             SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "I cannot reach the speech service. Check your internet."
-            SpeechRecognizer.ERROR_AUDIO -> "There is a problem with the microphone."
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "I do not have microphone permission."
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognition is busy."
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                "I cannot reach the speech service. Check your internet."
+
+            SpeechRecognizer.ERROR_AUDIO ->
+                "There is a problem with the microphone."
+
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                "I do not have microphone permission."
+
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                "Speech recognition is busy."
+
             else -> "Speech recognition failed with error $error."
         }
+
         misses++
+
         if (misses < 3) {
-            main.postDelayed({ if (!destroyed) listen() }, 1000)
+            main.postDelayed({
+                if (!destroyed && talking) listen()
+            }, 1000)
         } else {
             Brain.show("JARVIS: $reason")
-            say(reason) { waitForWakeWord() }
+            sendStatus(STATE_ERROR, reason)
+            say(reason) {
+                waitForWakeWord()
+            }
         }
     }
 
     private fun missed() {
         misses++
-        if (misses < 4) main.postDelayed({ if (!destroyed) listen() }, 300)
-        else waitForWakeWord()
+
+        if (misses < 4) {
+            main.postDelayed({
+                if (!destroyed && talking) listen()
+            }, 300)
+        } else {
+            waitForWakeWord()
+        }
     }
 
     private fun heard(words: String) {
+        if (destroyed) return
+
         misses = 0
+
         val command = words.lowercase().trim().trimEnd('.', '!')
-        if (command in listOf("stop", "stop listening", "cancel")) {
+
+        if (
+            command in listOf(
+                "stop",
+                "stop listening",
+                "cancel",
+                "go to sleep"
+            )
+        ) {
             waitForWakeWord()
             return
         }
-        if (command in listOf("thank you", "thanks", "thank you jarvis", "bye", "goodbye", "bas")) {
-            say("Anytime.") { waitForWakeWord() }
+
+        if (
+            command in listOf(
+                "thank you",
+                "thanks",
+                "thank you jarvis",
+                "bye",
+                "goodbye",
+                "bas"
+            )
+        ) {
+            say("Anytime.") {
+                waitForWakeWord()
+            }
             return
         }
-        // Free the microphone, then allow "Hey Jarvis" to interrupt
-        recognizer?.destroy()
+
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
         recognizer = null
+
         val question = ++turn
         interruptible = true
+
+        sendStatus(STATE_THINKING, "Thinking…")
         listenForWakeWord()
+
         Thread {
-            val answer = Brain.reply(this, words)
+            val answer = try {
+                Brain.reply(this, words)
+            } catch (e: Exception) {
+                "I encountered a problem: ${e.message ?: "unknown error"}"
+            }
+
             main.post {
                 if (destroyed || question != turn) return@post
+
+                sendStatus(STATE_SPEAKING, answer)
+
                 say(answer) {
                     interruptible = false
                     detector?.stop()
@@ -235,12 +520,24 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        turn++
+
         main.removeCallbacksAndMessages(null)
-        recognizer?.destroy()
+
+        try {
+            recognizer?.cancel()
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+
+        recognizer = null
+        tts?.stop()
         tts?.shutdown()
+
         detector?.stop()
         detector?.release()
         detector = null
+
         super.onDestroy()
     }
 
