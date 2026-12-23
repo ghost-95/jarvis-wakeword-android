@@ -36,6 +36,10 @@ class WakeWordService : Service() {
     private var talking = false
     private var destroyed = false
     private var misses = 0
+    private var interruptible = false // true while an answer is being prepared or spoken
+    private var turn = 0 // changes on every new question, so late answers are dropped
+    private var utterance = ""
+    private var utteranceCount = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -45,10 +49,10 @@ class WakeWordService : Service() {
         tts = TextToSpeech(this) { }
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) = finishedSpeaking()
+            override fun onDone(utteranceId: String?) = finishedSpeaking(utteranceId)
 
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = finishedSpeaking()
+            override fun onError(utteranceId: String?) = finishedSpeaking(utteranceId)
         })
     }
 
@@ -90,26 +94,38 @@ class WakeWordService : Service() {
     private fun waitForWakeWord() {
         if (destroyed) return
         talking = false
+        interruptible = false
+        listenForWakeWord()
+    }
+
+    private fun listenForWakeWord() {
         detector?.start { _ -> startTalking() }
     }
 
     private fun startTalking() {
-        if (talking || destroyed) return
+        if (destroyed || (talking && !interruptible)) return
         talking = true
+        interruptible = false
         misses = 0
+        turn++
         detector?.stop()
+        afterSpeech = null
+        tts?.stop()
         say("Yes?") { listen() }
     }
 
     private fun say(text: String, then: () -> Unit) {
         if (destroyed) return
         afterSpeech = then
-        val result = tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, "jarvis")
-        if (result != TextToSpeech.SUCCESS) finishedSpeaking()
+        val id = "jarvis-${++utteranceCount}"
+        utterance = id
+        val result = tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, id)
+        if (result != TextToSpeech.SUCCESS) finishedSpeaking(id)
     }
 
-    private fun finishedSpeaking() {
+    private fun finishedSpeaking(id: String?) {
         main.post {
+            if (id != utterance) return@post // an older, interrupted sentence
             val next = afterSpeech
             afterSpeech = null
             if (!destroyed) next?.invoke()
@@ -162,9 +178,22 @@ class WakeWordService : Service() {
             waitForWakeWord()
             return
         }
+        // Free the microphone, then allow "Hey Jarvis" to interrupt
+        recognizer?.destroy()
+        recognizer = null
+        val question = ++turn
+        interruptible = true
+        listenForWakeWord()
         Thread {
             val answer = Brain.reply(this, words)
-            main.post { say(answer) { listen() } }
+            main.post {
+                if (destroyed || question != turn) return@post
+                say(answer) {
+                    interruptible = false
+                    detector?.stop()
+                    listen()
+                }
+            }
         }.start()
     }
 
