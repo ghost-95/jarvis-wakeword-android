@@ -77,7 +77,7 @@ class WakeWordService : Service() {
             if (detector == null) {
                 detector = OpenWakeWord.Builder(this)
                     .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
-                    .setThreshold(0.5f)
+                    .setThreshold(0.4f)
                     .setDebounceMs(2000L)
                     .build()
                 if (intent?.action != ACTION_TALK) waitForWakeWord()
@@ -119,7 +119,7 @@ class WakeWordService : Service() {
         afterSpeech = then
         val id = "jarvis-${++utteranceCount}"
         utterance = id
-        val result = tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, null, id)
+        val result = tts?.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), id)
         if (result != TextToSpeech.SUCCESS) finishedSpeaking(id)
     }
 
@@ -149,7 +149,7 @@ class WakeWordService : Service() {
                 if (words.isNullOrBlank()) missed() else heard(words)
             }
 
-            override fun onError(error: Int) = missed()
+            override fun onError(error: Int) = failed(error)
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
@@ -166,16 +166,46 @@ class WakeWordService : Service() {
         )
     }
 
+    private fun failed(error: Int) {
+        // Silence or unclear speech is normal, so just try again
+        if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+        ) {
+            missed()
+            return
+        }
+        val reason = when (error) {
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "I cannot reach the speech service. Check your internet."
+            SpeechRecognizer.ERROR_AUDIO -> "There is a problem with the microphone."
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "I do not have microphone permission."
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognition is busy."
+            else -> "Speech recognition failed with error $error."
+        }
+        misses++
+        if (misses < 3) {
+            main.postDelayed({ if (!destroyed) listen() }, 1000)
+        } else {
+            Brain.show("JARVIS: $reason")
+            say(reason) { waitForWakeWord() }
+        }
+    }
+
     private fun missed() {
         misses++
-        if (misses < 2) main.postDelayed({ if (!destroyed) listen() }, 300)
+        if (misses < 4) main.postDelayed({ if (!destroyed) listen() }, 300)
         else waitForWakeWord()
     }
 
     private fun heard(words: String) {
         misses = 0
-        if (words.lowercase() in listOf("stop", "stop listening", "cancel")) {
+        val command = words.lowercase().trim().trimEnd('.', '!')
+        if (command in listOf("stop", "stop listening", "cancel")) {
             waitForWakeWord()
+            return
+        }
+        if (command in listOf("thank you", "thanks", "thank you jarvis", "bye", "goodbye", "bas")) {
+            say("Anytime.") { waitForWakeWord() }
             return
         }
         // Free the microphone, then allow "Hey Jarvis" to interrupt

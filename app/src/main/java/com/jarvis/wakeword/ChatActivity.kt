@@ -5,12 +5,18 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.text.InputType
+import android.util.Base64
+import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
@@ -18,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
 
 class ChatActivity : Activity() {
 
@@ -25,64 +32,125 @@ class ChatActivity : Activity() {
         var visible = false
     }
 
-    private lateinit var chat: TextView
+    private lateinit var chat: LinearLayout
     private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
+    private lateinit var fileLabel: TextView
+    private var attachment: Attachment? = null
     private var tts: TextToSpeech? = null
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun shape(color: String) = GradientDrawable().apply {
+        setColor(Color.parseColor(color))
+        cornerRadius = dp(18).toFloat()
+    }
+
+    private fun button(label: String, color: String, action: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 15f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = shape(color)
+        minWidth = dp(46)
+        minHeight = dp(46)
+        setPadding(dp(12), 0, dp(12), 0)
+        setOnClickListener { action() }
+    }
+
+    private fun spaced(width: Int = -2) =
+        LinearLayout.LayoutParams(width, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+
+    private fun render() {
+        chat.removeAllViews()
+        Brain.log.forEach { line ->
+            val mine = line.startsWith("YOU: ")
+            val bubble = TextView(this).apply {
+                text = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                setTextIsSelectable(true)
+                background = shape(if (mine) "#1565C0" else "#1E2A38")
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                maxWidth = resources.displayMetrics.widthPixels * 4 / 5
+            }
+            chat.addView(bubble, spaced().apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+            })
+        }
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(30, 30, 30, 30)
+            setBackgroundColor(Color.parseColor("#0B1118"))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(
                     WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
                 )
-                view.setPadding(30, bars.top + 20, 30, bars.bottom + 20)
+                view.setPadding(dp(10), bars.top + dp(8), dp(10), bars.bottom + dp(8))
                 insets
             }
         }
 
-        fun button(label: String, action: () -> Unit) = Button(this).apply {
-            text = label
-            setOnClickListener { action() }
+        val title = TextView(this).apply {
+            text = "J.A.R.V.I.S"
+            textSize = 22f
+            setTextColor(Color.parseColor("#4FC3F7"))
+        }
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("START", "#2E7D32") { startVoice(null) }, spaced())
+            addView(button("STOP", "#C62828") {
+                tts?.stop()
+                stopService(Intent(this@ChatActivity, WakeWordService::class.java))
+            }, spaced())
+            addView(button("⚙", "#37474F") { showSettings() }, spaced())
         }
 
-        fun row(vararg buttons: Button) = LinearLayout(this).apply {
-            buttons.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
-        }
-
-        chat = TextView(this).apply {
-            textSize = 17f
-            setTextIsSelectable(true)
-        }
+        chat = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { addView(chat) }
-        val input = EditText(this).apply { hint = "Message JARVIS" }
 
-        root.addView(
-            row(
-                button("SETTINGS") { showSettings() },
-                button("START") { startVoice(null) },
-                button("STOP") { stopService(Intent(this, WakeWordService::class.java)) }
-            )
-        )
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(input)
-        root.addView(
-            row(
-                button("SPEAK") { startVoice(WakeWordService.ACTION_TALK) },
-                button("SEND") {
-                    val message = input.text.toString().trim()
-                    if (message.isNotEmpty()) {
-                        input.setText("")
-                        send(message)
-                    }
+        fileLabel = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#4FC3F7"))
+            visibility = View.GONE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { attach(null) }
+        }
+
+        input = EditText(this).apply {
+            hint = "Message JARVIS"
+            textSize = 16f
+            maxLines = 4 // long text scrolls instead of pushing the buttons away
+        }
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.BOTTOM
+            addView(button("📎", "#37474F") { pickFile() }, spaced())
+            addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("🎤", "#37474F") { startVoice(WakeWordService.ACTION_TALK) }, spaced())
+            addView(button("➤", "#1565C0") {
+                val typed = input.text.toString().trim()
+                val file = attachment
+                if (typed.isNotEmpty() || file != null) {
+                    input.setText("")
+                    attach(null)
+                    send(typed.ifEmpty { "Describe this file." }, file)
                 }
-            )
-        )
+            }, spaced())
+        }
+
+        root.addView(header)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(fileLabel)
+        root.addView(bar)
         setContentView(root)
 
         tts = TextToSpeech(this) { }
@@ -94,11 +162,50 @@ class ChatActivity : Activity() {
         else requestPermissions(missing.toTypedArray(), 1)
     }
 
-    private fun send(message: String) {
+    private fun attach(file: Attachment?) {
+        attachment = file
+        fileLabel.text = if (file == null) "" else "📎 ${file.name}   ✕"
+        fileLabel.visibility = if (file == null) View.GONE else View.VISIBLE
+    }
+
+    private fun pickFile() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        startActivityForResult(pick, 3)
+    }
+
+    /** Reads an image, PDF or text file of up to 4 MB. Throws with a readable reason. */
+    private fun readFile(uri: Uri): Attachment {
+        var name = "file"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+        val limit = 4 * 1024 * 1024
+        val bytes = contentResolver.openInputStream(uri)!!.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                out.write(buffer, 0, count)
+                if (out.size() > limit) throw Exception("That file is larger than 4 MB.")
+            }
+            out.toByteArray()
+        }
+        val mime = contentResolver.getType(uri) ?: ""
+        if (mime.startsWith("image/") || mime == "application/pdf") {
+            return Attachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP), null)
+        }
+        if (bytes.contains(0.toByte())) throw Exception("I can only read images, PDFs and text files.")
+        return Attachment(name, "text/plain", null, String(bytes).take(100000))
+    }
+
+    private fun send(message: String, file: Attachment?) {
+        tts?.stop()
         Thread {
-            val answer = Brain.reply(applicationContext, message)
+            val answer = Brain.reply(applicationContext, message, file)
             runOnUiThread {
-                if (!isDestroyed) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "chat")
+                if (!isDestroyed) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat")
             }
         }.start()
     }
@@ -122,10 +229,7 @@ class ChatActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
-        Brain.onChange = {
-            chat.text = Brain.log
-            scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
-        }
+        Brain.onChange = { render() }
         Brain.onChange?.invoke()
     }
 
@@ -191,6 +295,18 @@ class ChatActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val file = data?.data
+        if (requestCode == 3 && resultCode == RESULT_OK && file != null) {
+            // Cloud files can be slow, so read in the background
+            Thread {
+                val result = runCatching { readFile(file) }
+                runOnUiThread {
+                    result.onSuccess { attach(it) }.onFailure {
+                        Toast.makeText(this, it.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode != 2 || resultCode != RESULT_OK || file == null) return
         val message = try {
             val json = contentResolver.openInputStream(file)!!.bufferedReader().use { it.readText() }
