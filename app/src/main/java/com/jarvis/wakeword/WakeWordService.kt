@@ -53,7 +53,7 @@ class WakeWordService : Service() {
             if (detector == null) {
                 detector = OpenWakeWord.Builder(this)
                     .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
-                    .setThreshold(0.01f)
+                    .setThreshold(0.5f)
                     .setDebounceMs(2000L)
                     .build()
 
