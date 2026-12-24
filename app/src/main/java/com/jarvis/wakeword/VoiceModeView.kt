@@ -55,7 +55,7 @@ class VoiceModeView(
     }
 
     init {
-        setBackgroundColor(Color.rgb(5, 11, 20))
+        background = HudBackground(resources.displayMetrics.density)
         clipToPadding = false
 
         setPadding(dp(22), dp(12), dp(22), dp(12))

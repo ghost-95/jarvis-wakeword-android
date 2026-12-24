@@ -162,7 +162,7 @@ Follow the preferences in the saved memories."""
                 .replace(Regex("(?: please| jarvis)+$"), "").trim()
             val media = Regex(
                 "^(?:(?:pause|stop|close|resume|continue|play)(?: the| this| my)?" +
-                    "(?: music| song| video| player| gaana| gana)?(?: again)?|" +
+                    "(?: it| music| song| video| player| gaana| gana)?(?: again)?|" +
                     "(?:gaana|gana|music|video) (?:roko|band karo|chalu karo))$"
             )
             val playing = Regex(
@@ -197,6 +197,15 @@ Follow the preferences in the saved memories."""
                 }
                 tooLate && plain in listOf("yes", "yes delete", "haan", "confirm") ->
                     "That request timed out, so nothing was deleted. Please ask me again."
+                Regex("^(?:open )?research mode$").matches(spoken) -> {
+                    use("SCOUT")
+                    "Research mode. Tell me what to search for, starting with the word search."
+                }
+                Regex("^(?:show )?(?:available )?phone tools$").matches(spoken) -> {
+                    use("DEVICE")
+                    "I can switch the torch, report the battery, set alarms and reminders, " +
+                        "open apps, take a photo, open files and play videos."
+                }
                 media.matches(spoken) && (PlayerActivity.current != null ||
                     (spoken.contains(' ') && !spoken.startsWith("play "))) -> control(spoken)
                 Regex("^(?:please )?(?:take (?:a )?(?:photo|picture)|look at this)$")
@@ -548,7 +557,7 @@ Follow the preferences in the saved memories."""
         }
         val links = buildString {
             append("\n\nSources (${result.category.name.lowercase().replaceFirstChar { it.uppercase() }}):")
-            result.sources.forEachIndexed { index, source ->
+            result.sources.take(4).forEachIndexed { index, source ->
                 append("\n${index + 1}. ${source.title} — ${source.url}")
                 source.publishedDate?.let { append(" ($it)") }
             }

@@ -120,13 +120,38 @@ class OrbView(context: Context) : View(context), Choreographer.FrameCallback {
         else -> 0.06f
     }
 
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    private fun drawRings(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        ring.color = tint
+        ring.strokeWidth = density
+        ring.alpha = 60
+        val outer = size * 0.48f
+        canvas.drawCircle(cx, cy, outer, ring)
+        for (tick in 0 until 72) {
+            val angle = tick * 0.08727f
+            val inner = outer - density * if (tick % 6 == 0) 6f else 3f
+            canvas.drawLine(
+                cx + cos(angle) * inner, cy + sin(angle) * inner,
+                cx + cos(angle) * outer, cy + sin(angle) * outer, ring
+            )
+        }
+        ring.alpha = 180
+        ring.strokeWidth = density * 2
+        val r = size * 0.44f
+        val turn = time * 40f
+        canvas.drawArc(cx - r, cy - r, cx + r, cy + r, turn, 70f, false, ring)
+        canvas.drawArc(cx - r, cy - r, cx + r, cy + r, turn + 180f, 40f, false, ring)
+    }
+
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val size = minOf(width, height).toFloat()
         val wave = eased
-        val radius = size * 0.34f
+        val radius = size * 0.31f
         canvas.drawCircle(cx, cy, size / 2f, glow)
+        drawRings(canvas, cx, cy, size)
 
         filled.fill(0)
         val spin = time * 0.45f

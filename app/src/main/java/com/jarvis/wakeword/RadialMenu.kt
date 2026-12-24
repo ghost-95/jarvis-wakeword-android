@@ -49,7 +49,7 @@ class RadialMenu(context: Context, private val onPick: (String) -> Unit) :
             chip.translationY = (radius * sin(angle)).toFloat()
         }
 
-        val root = FrameLayout(context).apply { setBackgroundColor(Color.rgb(5, 11, 20)) }
+        val root = FrameLayout(context).apply { background = HudBackground(metrics.density) }
         root.addView(ring, FrameLayout.LayoutParams(side, side, Gravity.CENTER))
         setContentView(root)
     }

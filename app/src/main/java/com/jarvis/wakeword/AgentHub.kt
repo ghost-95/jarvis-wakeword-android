@@ -181,7 +181,7 @@ class AgentHub(
         super.onCreate(savedInstanceState)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(5, 11, 20))
+            background = HudBackground(resources.displayMetrics.density)
             setPadding(dp(14), dp(10), dp(14), dp(10))
             fitsSystemWindows = true
         }

@@ -40,6 +40,7 @@ class ChatActivity : Activity() {
     }
 
     private lateinit var voiceStatus: TextView
+    private var idle = true
     private lateinit var chatRoot: LinearLayout
     private lateinit var voiceModeView: VoiceModeView
     private var voiceUiVisible = false
@@ -69,9 +70,12 @@ class ChatActivity : Activity() {
                 showChatMode()
             }
 
+            idle = state == WakeWordService.STATE_STANDBY || state == WakeWordService.STATE_STOPPED
+            updateLayout()
+
             voiceStatus.text = when (state) {
                 WakeWordService.STATE_STANDBY ->
-                    "◉  JARVIS READY  ·  $detail"
+                    "◉  SAY “HEY JARVIS”"
                 WakeWordService.STATE_LISTENING ->
                     if (detail.isBlank()) "◉  LISTENING…" else "◉  $detail"
                 WakeWordService.STATE_THINKING ->
@@ -104,7 +108,8 @@ class ChatActivity : Activity() {
 
     private fun shape(color: String) = GradientDrawable().apply {
         setColor(Color.parseColor(color))
-        cornerRadius = dp(18).toFloat()
+        setStroke(dp(1), Color.argb(90, 85, 200, 230))
+        cornerRadius = dp(14).toFloat()
     }
 
     private fun button(label: String, color: String, action: () -> Unit) = TextView(this).apply {
@@ -148,7 +153,38 @@ class ChatActivity : Activity() {
     private fun spaced(width: Int = -2) =
         LinearLayout.LayoutParams(width, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
 
+    /** Once a chat starts, the orb and greeting make room for the messages. */
+    private fun updateLayout() {
+        if (!::greeting.isInitialized) return
+        val hero = if (Brain.log.isEmpty()) View.VISIBLE else View.GONE
+        reactor.visibility = hero
+        greeting.visibility = hero
+        voiceStatus.visibility = if (Brain.log.isEmpty() || !idle) View.VISIBLE else View.GONE
+    }
+
+    /** Message text, with search sources shown as small tappable cards. */
+    private fun addSources(column: LinearLayout, block: String) {
+        Regex("(?m)^(?:\\d+\\. (.+?) — |Source: )(https?://\\S+)").findAll(block).forEach { found ->
+            val url = found.groupValues[2]
+            val host = Uri.parse(url).host.orEmpty().removePrefix("www.")
+            val title = found.groupValues[1].ifEmpty { "Open video" }
+            column.addView(TextView(this).apply {
+                text = "$title\n$host  ↗"
+                textSize = 13f
+                typeface = currentFont()
+                maxLines = 3
+                setTextColor(Color.rgb(150, 215, 245))
+                background = shape("#0D1B29")
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                setOnClickListener {
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        }
+    }
+
     private fun render() {
+        updateLayout()
         chat.removeAllViews()
         if (Brain.log.isEmpty()) {
             chat.addView(TextView(this).apply {
@@ -162,7 +198,9 @@ class ChatActivity : Activity() {
         }
         Brain.log.forEach { line ->
             val mine = line.startsWith("YOU: ")
-            val message = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
+            val full = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
+            val cut = if (mine) -1 else Regex("\n\nSources? ?[(:]").find(full)?.range?.first ?: -1
+            val message = if (cut < 0) full else full.substring(0, cut)
             val column = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = if (mine) Gravity.END else Gravity.START
@@ -185,13 +223,17 @@ class ChatActivity : Activity() {
                 setTextIsSelectable(true)
                 setLineSpacing(dp(3).toFloat(), 1.02f)
                 background = GradientDrawable().apply {
-                    setColor(if (mine) Color.rgb(19, 54, 82) else Color.rgb(17, 29, 43))
-                    cornerRadius = dp(19).toFloat()
-                    if (!mine) setStroke(dp(1), Color.rgb(30, 61, 80))
+                    setColor(if (mine) Color.argb(235, 18, 52, 80) else Color.argb(200, 11, 23, 36))
+                    cornerRadius = dp(14).toFloat()
+                    setStroke(
+                        dp(1),
+                        if (mine) Color.rgb(48, 110, 150) else Color.argb(120, 85, 200, 230)
+                    )
                 }
                 setPadding(dp(15), dp(12), dp(15), dp(12))
                 maxWidth = (resources.displayMetrics.widthPixels * 0.84f).toInt()
             })
+            if (cut >= 0) addSources(column, full.substring(cut))
             chat.addView(column, LinearLayout.LayoutParams(-1, -2))
         }
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
@@ -330,6 +372,75 @@ class ChatActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+    private fun showVoices() {
+        val voices = Voices.list(tts)
+        val who = listOf(Voices.MAIN) + Agents.all.map { it.name }
+        val choices = listOf("Automatic") + voices.map { Voices.label(it) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        fun spinner(items: List<String>) = android.widget.Spinner(this).also {
+            it.adapter = android.widget.ArrayAdapter(
+                this, android.R.layout.simple_spinner_dropdown_item, items
+            )
+            box.addView(it, spaced(-1))
+        }
+        fun slider(title: String): android.widget.SeekBar {
+            box.addView(TextView(this).apply { text = title })
+            return android.widget.SeekBar(this).also {
+                it.max = 100
+                box.addView(it, spaced(-1))
+            }
+        }
+        val agent = spinner(who)
+        val voice = spinner(choices)
+        val pitch = slider("Pitch (lower sounds deeper)")
+        val speed = slider("Speed")
+        fun selected() = who[agent.selectedItemPosition]
+        fun value(bar: android.widget.SeekBar) = 0.5f + bar.progress / 100f
+        fun show(name: String) {
+            val saved = Brain.prefs(this).getString("voice_$name", null)
+            voice.setSelection(voices.indexOfFirst { it.name == saved } + 1)
+            pitch.progress = ((Voices.pitch(this, name) - 0.5f) * 100).toInt()
+            speed.progress = ((Voices.speed(this, name) - 0.5f) * 100).toInt()
+        }
+        fun save() {
+            val name = selected()
+            val edit = Brain.prefs(this).edit()
+                .putFloat("pitch_$name", value(pitch))
+                .putFloat("speed_$name", value(speed))
+            val index = voice.selectedItemPosition - 1
+            if (index >= 0) edit.putString("voice_$name", voices[index].name)
+            else edit.remove("voice_$name")
+            edit.apply()
+        }
+        agent.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long
+            ) = show(who[position])
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+        box.addView(Button(this).apply {
+            text = "Save and test"
+            setOnClickListener {
+                save()
+                val name = selected()
+                Voices.apply(this@ChatActivity, tts, if (name == Voices.MAIN) "CORE" else name)
+                tts?.speak(
+                    "At your service, Sir. All systems are ready.",
+                    TextToSpeech.QUEUE_FLUSH, null, "test"
+                )
+            }
+        })
+        AlertDialog.Builder(this)
+            .setTitle("Voices")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
     private fun showMenu() {
         val popup = android.widget.PopupWindow(this)
         val panel = LinearLayout(this).apply {
@@ -412,10 +523,11 @@ class ChatActivity : Activity() {
             render()
         }
         item("◈", "Memory", "What JARVIS remembers") { send("Show my saved memories.", null) }
-        item("⌕", "Research", "Search and verify information") { send("Open research mode.", null) }
-        item("▣", "Phone tools", "Available Android actions") { send("Show available phone tools.", null) }
+        item("⌕", "Research", "Search and verify information") { showAgents("SCOUT") }
+        item("▣", "Phone tools", "Available Android actions") { showAgents("DEVICE") }
         item("⬡", "Agents", "Abilities and system check") { showAgents() }
         section("Personalization")
+        item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
         item("Aa", "Appearance", "Fonts and text size") { showAppearance() }
         item("⚙", "Settings", "AI keys, model and app options") { showSettings() }
 
@@ -491,7 +603,7 @@ class ChatActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#050B13"))
+            background = HudBackground(resources.displayMetrics.density)
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         if (Build.VERSION.SDK_INT >= 30) {
@@ -518,6 +630,7 @@ class ChatActivity : Activity() {
             setTextColor(Color.parseColor("#BCEBFF"))
         }
         val settingsButton = iconButton(R.drawable.ic_settings, "#102A3B") { showSettings() }
+        titleView.setOnClickListener { showRadial() }
         header.addView(menuButton, LinearLayout.LayoutParams(dp(52), dp(48)))
         header.addView(titleView, LinearLayout.LayoutParams(0, dp(52), 1f))
         header.addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(48)))
@@ -542,11 +655,12 @@ class ChatActivity : Activity() {
             letterSpacing = 0.08f
             typeface = currentFont()
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#55EFA1"))
+            setTextColor(Color.parseColor("#7FE3F5"))
             setPadding(dp(8), dp(12), dp(8), dp(12))
-            background = shape("#10221F")
+            background = shape("#0A1622")
         }
-        root.addView(voiceStatus, LinearLayout.LayoutParams(-1, dp(48)).apply {
+        voiceStatus.minHeight = dp(48)
+        root.addView(voiceStatus, LinearLayout.LayoutParams(-1, -2).apply {
             topMargin = dp(8)
             bottomMargin = dp(12)
         })
@@ -749,6 +863,7 @@ class ChatActivity : Activity() {
             val answer = Brain.reply(applicationContext, message, file)
             runOnUiThread {
                 reactor.setMode(WakeWordService.STATE_STANDBY)
+                if (!isDestroyed) Voices.apply(this, tts, Brain.agent.name)
                 if (!isDestroyed) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat")
             }
         }.start()
@@ -897,6 +1012,15 @@ class ChatActivity : Activity() {
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*")
                     startActivityForResult(pick, 2)
+                }
+            })
+            addView(Button(this@ChatActivity).apply {
+                val on = prefs.getBoolean("talk_over", false)
+                text = "Talk-over interrupt (experimental): " + if (on) "ON" else "OFF"
+                setOnClickListener {
+                    val next = !prefs.getBoolean("talk_over", false)
+                    prefs.edit().putBoolean("talk_over", next).apply()
+                    text = "Talk-over interrupt (experimental): " + if (next) "ON" else "OFF"
                 }
             })
             addView(Button(this@ChatActivity).apply {

@@ -54,7 +54,7 @@ class CallActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.rgb(5, 11, 20))
+            background = HudBackground(resources.displayMetrics.density)
             setPadding(dp(24), dp(56), dp(24), dp(56))
         }
         fun label(value: String, size: Float) = TextView(this).apply {
@@ -82,6 +82,7 @@ class CallActivity : Activity() {
         row.addView(button("Dismiss", Color.rgb(150, 40, 50)) { close() }, side)
         row.addView(button("Answer", Color.rgb(20, 130, 80)) {
             orb.setMode(WakeWordService.STATE_SPEAKING)
+            Voices.apply(this, tts, "CHRONOS")
             tts?.speak(
                 "Sir, your reminder: $task", TextToSpeech.QUEUE_FLUSH,
                 Brain.speechParams(this), "reminder"

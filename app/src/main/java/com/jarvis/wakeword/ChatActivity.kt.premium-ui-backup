@@ -1,0 +1,821 @@
+package com.jarvis.wakeword
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ContentValues
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.text.InputType
+import android.util.Base64
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.io.ByteArrayOutputStream
+
+class ChatActivity : Activity() {
+
+    companion object {
+        var visible = false
+    }
+
+    private lateinit var voiceStatus: TextView
+    private lateinit var chatRoot: LinearLayout
+    private lateinit var voiceModeView: VoiceModeView
+    private var voiceUiVisible = false
+    private var pendingVoiceUi = false
+
+    private val voiceStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != WakeWordService.ACTION_STATUS) return
+
+            val state = intent.getStringExtra(WakeWordService.EXTRA_STATE) ?: return
+            if (::reactor.isInitialized) reactor.setMode(state)
+            val detail = intent.getStringExtra(WakeWordService.EXTRA_TEXT).orEmpty()
+            val level = intent.getFloatExtra(WakeWordService.EXTRA_LEVEL, 0f)
+
+            if (state == WakeWordService.STATE_LISTENING ||
+                state == WakeWordService.STATE_THINKING ||
+                state == WakeWordService.STATE_SPEAKING) {
+                showVoiceMode()
+            }
+
+            if (::voiceModeView.isInitialized && voiceUiVisible) {
+                voiceModeView.update(state, detail, level)
+            }
+            if (state == WakeWordService.STATE_STOPPED && voiceUiVisible) {
+                showChatMode()
+            }
+
+            voiceStatus.text = when (state) {
+                WakeWordService.STATE_STANDBY ->
+                    "◉  JARVIS READY  ·  $detail"
+                WakeWordService.STATE_LISTENING ->
+                    if (detail.isBlank()) "◉  LISTENING…" else "◉  $detail"
+                WakeWordService.STATE_THINKING ->
+                    "✦  THINKING…"
+                WakeWordService.STATE_SPEAKING ->
+                    "♫  SPEAKING…  ·  Tap microphone to interrupt"
+                WakeWordService.STATE_STOPPED ->
+                    "○  VOICE SESSION STOPPED"
+                WakeWordService.STATE_ERROR ->
+                    "⚠  $detail"
+                else -> "JARVIS"
+            }
+        }
+    }
+
+
+    private lateinit var chat: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var input: EditText
+    private lateinit var fileLabel: TextView
+    private var attachment: Attachment? = null
+    private var tts: TextToSpeech? = null
+    private var photoUri: Uri? = null
+    private lateinit var reactor: ReactorView
+    private lateinit var greeting: TextView
+    private lateinit var menuButton: TextView
+    private lateinit var titleView: TextView
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun shape(color: String) = GradientDrawable().apply {
+        setColor(Color.parseColor(color))
+        cornerRadius = dp(18).toFloat()
+    }
+
+    private fun button(label: String, color: String, action: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 15f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = shape(color)
+        minWidth = dp(46)
+        minHeight = dp(46)
+        setPadding(dp(12), 0, dp(12), 0)
+        setOnClickListener { action() }
+    }
+
+    private fun spaced(width: Int = -2) =
+        LinearLayout.LayoutParams(width, -2).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+
+    private fun render() {
+        chat.removeAllViews()
+        Brain.log.forEach { line ->
+            val mine = line.startsWith("YOU: ")
+            val bubble = TextView(this).apply {
+                text = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
+                textSize = currentFontSize()
+                typeface = currentFont()
+                setTextColor(Color.WHITE)
+                setTextIsSelectable(true)
+                background = shape(if (mine) "#1565C0" else "#1E2A38")
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                maxWidth = resources.displayMetrics.widthPixels * 4 / 5
+            }
+            chat.addView(bubble, spaced().apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+            })
+        }
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+
+    private fun currentFont(): android.graphics.Typeface {
+        val prefs = Brain.prefs(this)
+        val name = prefs.getString("jarvis_font", "sans-serif-condensed") ?: "sans-serif-condensed"
+        return android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)
+    }
+
+    private fun currentFontSize(): Float =
+        Brain.prefs(this).getInt("jarvis_font_size", 17).toFloat()
+
+    private fun showAppearance() {
+        val prefs = Brain.prefs(this)
+        val names = arrayOf(
+            "Rajdhani-inspired (Condensed)",
+            "Clean Sans-serif",
+            "Modern Light",
+            "Serif",
+            "Monospace",
+            "Casual"
+        )
+        val values = arrayOf(
+            "sans-serif-condensed",
+            "sans-serif",
+            "sans-serif-light",
+            "serif",
+            "monospace",
+            "casual"
+        )
+        val selected = values.indexOf(
+            prefs.getString("jarvis_font", "sans-serif-condensed")
+        ).coerceAtLeast(0)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+
+        val preview = TextView(this).apply {
+            text = "J.A.R.V.I.S.  ·  Hello Sir"
+            textSize = currentFontSize()
+            typeface = currentFont()
+            setTextColor(Color.parseColor("#55DFFF"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(16))
+        }
+        box.addView(preview)
+
+        var chosenFont = selected
+        val spinner = android.widget.Spinner(this)
+        val adapter = android.widget.ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            names
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinner.adapter = adapter
+        spinner.setSelection(selected)
+        spinner.onItemSelectedListener =
+            object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    chosenFont = position
+                    preview.typeface = android.graphics.Typeface.create(
+                        values[position],
+                        android.graphics.Typeface.NORMAL
+                    )
+                }
+
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            }
+        box.addView(spinner, spaced())
+
+        val sizeLabel = TextView(this).apply {
+            text = "Font size: ${prefs.getInt("jarvis_font_size", 17)}"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setPadding(0, dp(12), 0, dp(5))
+        }
+        box.addView(sizeLabel)
+
+        val slider = android.widget.SeekBar(this).apply {
+            max = 18
+            progress = (prefs.getInt("jarvis_font_size", 17) - 12).coerceIn(0, 18)
+            setOnSeekBarChangeListener(
+                object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        seekBar: android.widget.SeekBar?,
+                        value: Int,
+                        fromUser: Boolean
+                    ) {
+                        val size = value + 12
+                        sizeLabel.text = "Font size: $size"
+                        preview.textSize = size.toFloat()
+                    }
+
+                    override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {}
+                }
+            )
+        }
+        box.addView(slider)
+
+        AlertDialog.Builder(this)
+            .setTitle("JARVIS appearance")
+            .setView(box)
+            .setPositiveButton("Apply") { _, _ ->
+                prefs.edit()
+                    .putString("jarvis_font", values[chosenFont])
+                    .putInt("jarvis_font_size", slider.progress + 12)
+                    .apply()
+
+                render()
+                input.textSize = currentFontSize()
+                input.typeface = currentFont()
+                greeting.textSize = currentFontSize() + 2
+                greeting.typeface = currentFont()
+                titleView.typeface = android.graphics.Typeface.create(
+                    values[chosenFont],
+                    android.graphics.Typeface.BOLD
+                )
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+    private fun showMenu() {
+        val items = arrayOf(
+            "New conversation",
+            "Memory",
+            "Research",
+            "Phone tools",
+            "Appearance and fonts",
+            "Settings"
+        )
+        AlertDialog.Builder(this)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        Brain.log.clear()
+                        render()
+                    }
+                    1 -> Toast.makeText(this, "Memory is available through JARVIS chat.", Toast.LENGTH_SHORT).show()
+                    2 -> send("Open research mode.", null)
+                    3 -> send("Show available phone tools.", null)
+                    4 -> showAppearance()
+                    5 -> showSettings()
+                }
+            }
+            .show()
+    }
+
+    private fun runStartupDiagnostics() {
+        voiceStatus.text = "◉  RUNNING STARTUP DIAGNOSTICS…"
+        voiceStatus.postDelayed({
+            val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val key = Brain.prefs(this).getString("gemini", "").orEmpty().isNotBlank()
+            val checks = mutableListOf("APP CORE: READY")
+            checks.add(if (mic) "MICROPHONE: READY" else "MICROPHONE: PERMISSION NEEDED")
+            checks.add(if (key) "AI CONFIGURATION: PRESENT" else "AI CONFIGURATION: API KEY NEEDED")
+            val ready = mic && key
+            voiceStatus.text = if (ready) {
+                "●  SYSTEM ONLINE  ·  CORE CHECKS PASSED"
+            } else {
+                "⚠  SYSTEM READY WITH WARNINGS"
+            }
+            Toast.makeText(this, checks.joinToString("\n"), Toast.LENGTH_LONG).show()
+        }, 700)
+    }
+
+    private inner class ReactorView(context: Context) : View(context) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private var angle = 0f
+        private var active = false
+        private var animator: android.animation.ValueAnimator? = null
+        private var mode = "idle"
+
+        init {
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        }
+
+        fun setMode(state: String) {
+            mode = state
+            val shouldAnimate = state == WakeWordService.STATE_LISTENING ||
+                state == WakeWordService.STATE_THINKING ||
+                state == WakeWordService.STATE_SPEAKING
+            if (shouldAnimate && !active) {
+                active = true
+                animator = android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
+                    duration = if (state == WakeWordService.STATE_THINKING) 2200L else 4200L
+                    repeatCount = android.animation.ValueAnimator.INFINITE
+                    addUpdateListener {
+                        angle = it.animatedValue as Float
+                        invalidate()
+                    }
+                    start()
+                }
+            } else if (!shouldAnimate && active) {
+                active = false
+                animator?.cancel()
+                animator = null
+                angle = 0f
+                invalidate()
+            }
+            invalidate()
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = minOf(width, height) * 0.29f
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = dp(2).toFloat()
+            paint.color = Color.parseColor("#0879A8")
+            canvas.drawCircle(cx, cy, radius * 1.22f, paint)
+            paint.color = Color.parseColor("#13BCEB")
+            paint.strokeWidth = dp(3).toFloat()
+            canvas.save()
+            canvas.rotate(angle, cx, cy)
+            val rect = android.graphics.RectF(cx-radius, cy-radius, cx+radius, cy+radius)
+            canvas.drawArc(rect, 20f, 95f, false, paint)
+            canvas.drawArc(rect, 200f, 75f, false, paint)
+            canvas.rotate(90f, cx, cy)
+            paint.strokeWidth = dp(5).toFloat()
+            canvas.drawArc(rect, 35f, 55f, false, paint)
+            canvas.drawArc(rect, 215f, 55f, false, paint)
+            canvas.restore()
+
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = Color.parseColor("#12BDEB")
+            paint.setShadowLayer(dp(18).toFloat(), 0f, 0f, Color.CYAN)
+            canvas.drawCircle(cx, cy, radius * 0.25f, paint)
+            paint.clearShadowLayer()
+            paint.color = Color.WHITE
+            canvas.drawCircle(cx, cy, radius * 0.11f, paint)
+        }
+
+        override fun onDetachedFromWindow() {
+            animator?.cancel()
+            animator = null
+            active = false
+            super.onDetachedFromWindow()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Brain.load(applicationContext)
+        photoUri = savedInstanceState?.getString("photo")?.let { Uri.parse(it) }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#050B13"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
+                )
+                view.setPadding(dp(12), bars.top + dp(8), dp(12), bars.bottom + dp(8))
+                insets
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        menuButton = button("☰", "#102A3B") { showMenu() }
+        titleView = TextView(this).apply {
+            text = "J.A.R.V.I.S."
+            textSize = 23f
+            typeface = currentFont()
+            letterSpacing = 0.12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#BCEBFF"))
+        }
+        val settingsButton = button("⚙", "#102A3B") { showSettings() }
+        header.addView(menuButton, LinearLayout.LayoutParams(dp(52), dp(48)))
+        header.addView(titleView, LinearLayout.LayoutParams(0, dp(52), 1f))
+        header.addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(48)))
+        root.addView(header)
+
+        reactor = ReactorView(this)
+        root.addView(reactor, LinearLayout.LayoutParams(-1, dp(58)).apply {
+            topMargin = dp(4)
+        })
+
+        voiceStatus = TextView(this).apply {
+            text = "◉  STARTING JARVIS…"
+            textSize = 13f
+            letterSpacing = 0.08f
+            typeface = currentFont()
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#55EFA1"))
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            background = shape("#10221F")
+        }
+        root.addView(voiceStatus, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(12)
+        })
+
+        greeting = TextView(this).apply {
+            text = "Hello Sir,\nHow can I help you today?"
+            textSize = currentFontSize() + 2
+            typeface = currentFont()
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#D8EDFF"))
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+        }
+        root.addView(greeting)
+
+        chat = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(chat)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        fileLabel = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#55DFFF"))
+            visibility = View.GONE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { attach(null) }
+        }
+
+        input = EditText(this).apply {
+            hint = "Ask JARVIS…"
+            textSize = currentFontSize()
+            typeface = currentFont()
+            maxLines = 4
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#7895AC"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = shape("#142536")
+        }
+
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.BOTTOM
+            isBaselineAligned = false
+            addView(button("＋", "#102A3B") { chooseAttachment() }, spaced())
+            addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(button("🎤", "#102A3B") {
+                pendingVoiceUi = true
+                startVoice(WakeWordService.ACTION_TALK)
+            }, spaced())
+            addView(button("➤", "#075A91") {
+                val typed = input.text.toString().trim()
+                val file = attachment
+                if (typed.isNotEmpty() || file != null) {
+                    input.setText("")
+                    attach(null)
+                    send(typed.ifEmpty { "Describe this file." }, file)
+                }
+            }, spaced())
+        }
+
+        root.addView(fileLabel)
+        root.addView(bar)
+        chatRoot = root
+        setContentView(chatRoot)
+
+        tts = TextToSpeech(this) { }
+        runStartupDiagnostics()
+
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = wanted.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) startVoice(null)
+        else requestPermissions(missing.toTypedArray(), 1)
+    }
+
+    private fun attach(file: Attachment?) {
+        attachment = file
+        fileLabel.text = if (file == null) "" else "📎 ${file.name}   ✕"
+        fileLabel.visibility = if (file == null) View.GONE else View.VISIBLE
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        photoUri?.let { outState.putString("photo", it.toString()) }
+    }
+
+    private fun chooseAttachment() {
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("Take a photo", "Choose a file")) { _, choice ->
+                if (choice == 0) takePhoto() else pickFile()
+            }
+            .show()
+    }
+
+    private fun takePhoto() {
+        if (Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(this, "Camera needs Android 10 or later.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "jarvis-${System.currentTimeMillis()}.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+            photoUri = uri
+            startActivityForResult(
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
+                4
+            )
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not open the camera.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Shrinks large pictures so they upload quickly, keeping them upright. */
+    private fun shrink(uri: Uri): ByteArray {
+        val source = ImageDecoder.createSource(contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val largest = maxOf(info.size.width, info.size.height)
+            if (largest > 1600) {
+                decoder.setTargetSize(
+                    info.size.width * 1600 / largest, info.size.height * 1600 / largest
+                )
+            }
+        }
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return out.toByteArray()
+    }
+
+    private fun attachInBackground(uri: Uri) {
+        // Cloud files and photos can be slow to read
+        Thread {
+            val result = runCatching { readFile(uri) }
+            runOnUiThread {
+                result.onSuccess { attach(it) }.onFailure {
+                    Toast.makeText(this, it.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun pickFile() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+        startActivityForResult(pick, 3)
+    }
+
+    /** Reads an image, PDF or text file of up to 4 MB. Throws with a readable reason. */
+    private fun readFile(uri: Uri): Attachment {
+        var name = "file"
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+        val mime = contentResolver.getType(uri) ?: ""
+        if (mime.startsWith("image/") && Build.VERSION.SDK_INT >= 28) {
+            val picture = Base64.encodeToString(shrink(uri), Base64.NO_WRAP)
+            return Attachment(name, "image/jpeg", picture, null)
+        }
+        val limit = 4 * 1024 * 1024
+        val bytes = contentResolver.openInputStream(uri)!!.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                out.write(buffer, 0, count)
+                if (out.size() > limit) throw Exception("That file is larger than 4 MB.")
+            }
+            out.toByteArray()
+        }
+        if (mime.startsWith("image/") || mime == "application/pdf") {
+            return Attachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP), null)
+        }
+        if (bytes.contains(0.toByte())) throw Exception("I can only read images, PDFs and text files.")
+        return Attachment(name, "text/plain", null, String(bytes).take(100000))
+    }
+
+    private fun send(message: String, file: Attachment?) {
+        tts?.stop()
+        Thread {
+            val answer = Brain.reply(applicationContext, message, file)
+            runOnUiThread {
+                if (!isDestroyed) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat")
+            }
+        }.start()
+    }
+
+    private fun showVoiceMode() {
+        if (!::chatRoot.isInitialized || isFinishing || isDestroyed) return
+
+        if (!::voiceModeView.isInitialized) {
+            voiceModeView = VoiceModeView(
+                this,
+                onInterrupt = {
+                    sendVoiceAction(WakeWordService.ACTION_INTERRUPT)
+                },
+                onEnd = {
+                    sendVoiceAction(WakeWordService.ACTION_STOP)
+                    showChatMode()
+                }
+            )
+        }
+
+        if (!voiceUiVisible) {
+            voiceUiVisible = true
+            setContentView(voiceModeView)
+        }
+    }
+
+    private fun showChatMode() {
+        if (!::chatRoot.isInitialized || isFinishing || isDestroyed) return
+        voiceUiVisible = false
+        setContentView(chatRoot)
+    }
+
+    private fun sendVoiceAction(action: String) {
+        try {
+            startForegroundService(
+                Intent(this, WakeWordService::class.java).setAction(action)
+            )
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Voice control failed: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun startVoice(action: String?) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            return
+        }
+        tts?.stop()
+        startForegroundService(Intent(this, WakeWordService::class.java).setAction(action))
+        if (action == WakeWordService.ACTION_TALK) {
+            pendingVoiceUi = false
+            showVoiceMode()
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (pendingVoiceUi) {
+                startVoice(WakeWordService.ACTION_TALK)
+            } else {
+                startVoice(null)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+
+        val filter = IntentFilter(WakeWordService.ACTION_STATUS)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(
+                voiceStatusReceiver,
+                filter,
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(voiceStatusReceiver, filter)
+        }
+
+        Brain.onChange = { render() }
+        Brain.onChange?.invoke()
+    }
+
+    override fun onPause() {
+        visible = false
+        Brain.onChange = null
+
+        try {
+            unregisterReceiver(voiceStatusReceiver)
+        } catch (_: Exception) {
+        }
+
+        super.onPause()
+    }
+
+    private fun showSettings() {
+        val prefs = Brain.prefs(this)
+        fun field(label: String, value: String?, secret: Boolean) = EditText(this).apply {
+            hint = label
+            if (secret) inputType =
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(value)
+        }
+        val gemini = field("Gemini API key", prefs.getString("gemini", ""), true)
+        val tavily = field("Tavily API key", prefs.getString("tavily", ""), true)
+        val model = field("Model", prefs.getString("model", "gemini-3.5-flash-lite"), false)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 0)
+            addView(gemini)
+            addView(tavily)
+            addView(model)
+            addView(Button(this@ChatActivity).apply {
+                text = "Import memories"
+                setOnClickListener {
+                    val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                    startActivityForResult(pick, 2)
+                }
+            })
+            addView(Button(this@ChatActivity).apply {
+                text = "Allow opening apps in background"
+                setOnClickListener {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                prefs.edit()
+                    .putString("gemini", gemini.text.toString().trim())
+                    .putString("tavily", tavily.text.toString().trim())
+                    .putString("model", model.text.toString().trim())
+                    .apply()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val file = data?.data
+        if (requestCode == 4) {
+            val photo = photoUri ?: return
+            photoUri = null
+            if (resultCode == RESULT_OK) attachInBackground(photo)
+            else contentResolver.delete(photo, null, null) // remove the empty entry
+            return
+        }
+        if (requestCode == 3 && resultCode == RESULT_OK && file != null) {
+            attachInBackground(file)
+            return
+        }
+        if (requestCode != 2 || resultCode != RESULT_OK || file == null) return
+        val message = try {
+            val json = contentResolver.openInputStream(file)!!.bufferedReader().use { it.readText() }
+            "Imported ${Memory.get(this).importJson(json)} memories."
+        } catch (e: Exception) {
+            "Could not import that file."
+        }
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onDestroy() {
+        tts?.shutdown()
+        super.onDestroy()
+    }
+}

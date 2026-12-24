@@ -59,6 +59,10 @@ class WakeWordService : Service() {
     private var utterance = ""
     private var utteranceCount = 0
     private var lastPartial = ""
+    private val bargeIn = BargeIn {
+        main.post { if (!destroyed && interruptible) interruptAndListen() }
+    }
+    private var useOnDevice = false
 
     override fun onCreate() {
         super.onCreate()
@@ -195,6 +199,7 @@ class WakeWordService : Service() {
     private fun waitForWakeWord() {
         if (destroyed) return
 
+        bargeIn.stop()
         talking = false
         interruptible = false
         afterSpeech = null
@@ -224,6 +229,7 @@ class WakeWordService : Service() {
         interruptible = false
         misses = 0
         turn++
+        bargeIn.stop()
 
         PlayerActivity.current?.pause()
         detector?.stop()
@@ -243,6 +249,7 @@ class WakeWordService : Service() {
     private fun interruptAndListen() {
         if (destroyed) return
 
+        bargeIn.stop()
         turn++
         talking = true
         interruptible = false
@@ -265,6 +272,7 @@ class WakeWordService : Service() {
     }
 
     private fun stopVoiceSession() {
+        bargeIn.stop()
         turn++
         talking = false
         interruptible = false
@@ -289,10 +297,13 @@ class WakeWordService : Service() {
         if (destroyed) return
 
         afterSpeech = then
+        Voices.apply(this, tts, if (text == "Yes?") "CORE" else Brain.agent.name)
         val id = "jarvis-${++utteranceCount}"
         utterance = id
 
         sendStatus(STATE_SPEAKING, text)
+
+        if (interruptible && Brain.prefs(this).getBoolean("talk_over", false)) bargeIn.start()
 
         val result = tts?.speak(
             text.take(3000),
@@ -313,6 +324,7 @@ class WakeWordService : Service() {
     private fun finishedSpeaking(id: String?) {
         main.post {
             if (id != utterance) return@post
+            bargeIn.stop()
 
             val next = afterSpeech
             afterSpeech = null
@@ -342,7 +354,11 @@ class WakeWordService : Service() {
 
         sendStatus(STATE_LISTENING, "Listening…")
 
-        val current = SpeechRecognizer.createSpeechRecognizer(this)
+        // Fall back to the phone's offline recogniser if the usual one keeps disconnecting
+        val current = if (useOnDevice && Build.VERSION.SDK_INT >= 31 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        ) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+        else SpeechRecognizer.createSpeechRecognizer(this)
         recognizer = current
 
         current.setRecognitionListener(
@@ -408,10 +424,15 @@ class WakeWordService : Service() {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
 
-        current.startListening(speechIntent)
+        // Give the microphone and speech service a moment to be released
+        main.postDelayed({
+            if (!destroyed && recognizer === current) current.startListening(speechIntent)
+        }, 350)
     }
 
     private fun failed(error: Int) {
+        // Offline recogniser missing this language: go back to the normal one
+        if (error == 12 || error == 13) useOnDevice = false
         if (
             error == SpeechRecognizer.ERROR_NO_MATCH ||
             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
@@ -429,6 +450,7 @@ class WakeWordService : Service() {
             } catch (_: Exception) {
             }
             recognizer = null
+            if (error == 11) useOnDevice = !useOnDevice
         }
 
         val reason = when (error) {
@@ -451,10 +473,16 @@ class WakeWordService : Service() {
 
         misses++
 
+        if (error == 11 && misses >= 3) {
+            // Do not fill the chat with service errors
+            waitForWakeWord()
+            return
+        }
+
         if (misses < 3) {
             main.postDelayed({
                 if (!destroyed && talking) listen()
-            }, 1000)
+            }, if (error == 11) 1500L else 1000L)
         } else {
             Brain.show("JARVIS: $reason")
             sendStatus(STATE_ERROR, reason)
@@ -562,6 +590,7 @@ class WakeWordService : Service() {
         tts?.stop()
         tts?.shutdown()
 
+        bargeIn.stop()
         detector?.stop()
         detector?.release()
         detector = null
