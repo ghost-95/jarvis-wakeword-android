@@ -1,0 +1,1558 @@
+Compiled from "OpenWakeWord.kt"
+public final class com.openwakeword.OpenWakeWord {
+  public static final com.openwakeword.OpenWakeWord$Companion Companion;
+
+  private final android.content.Context context;
+
+  private final com.openwakeword.OpenWakeWord$ModelSource wakeWordModelSource;
+
+  private final float threshold;
+
+  private final long debounceMs;
+
+  private ai.onnxruntime.OrtEnvironment ortEnv;
+
+  private ai.onnxruntime.OrtSession melSpecSession;
+
+  private ai.onnxruntime.OrtSession embeddingSession;
+
+  private ai.onnxruntime.OrtSession wakeWordSession;
+
+  private java.lang.String wakeWordInputName;
+
+  private android.media.AudioRecord audioRecord;
+
+  private java.lang.Thread processingThread;
+
+  private volatile boolean isRunning;
+
+  private com.openwakeword.OpenWakeWord$OnDetectionListener listener;
+
+  private long lastDetectionTime;
+
+  private int predictionCount;
+
+  private float[] rawBuffer;
+
+  private int rawWritePos;
+
+  private long rawTotalWritten;
+
+  private final java.util.ArrayList<float[]> melBuffer;
+
+  private final java.util.ArrayList<float[]> featureBuffer;
+
+  private final android.os.Handler mainHandler;
+
+  private static final java.lang.String TAG;
+
+  private static final int SAMPLE_RATE;
+
+  private static final int FRAME_SAMPLES;
+
+  private static final int MEL_CONTEXT_SAMPLES;
+
+  private static final int MEL_BINS;
+
+  private static final int MEL_WINDOW_FRAMES;
+
+  private static final int EMBEDDING_DIM;
+
+  private static final int FEATURE_WINDOW;
+
+  private static final int FEATURE_BUFFER_MAX;
+
+  private static final int MEL_BUFFER_MAX;
+
+  private static final int SKIP_INITIAL_PREDICTIONS;
+
+  private static final int RAW_BUFFER_SECONDS;
+
+  private com.openwakeword.OpenWakeWord(android.content.Context, com.openwakeword.OpenWakeWord$ModelSource, float, long);
+    Code:
+       0: aload_0
+       1: invokespecial #9                  // Method java/lang/Object."<init>":()V
+       4: aload_0
+       5: aload_1
+       6: putfield      #13                 // Field context:Landroid/content/Context;
+       9: aload_0
+      10: aload_2
+      11: putfield      #17                 // Field wakeWordModelSource:Lcom/openwakeword/OpenWakeWord$ModelSource;
+      14: aload_0
+      15: fload_3
+      16: putfield      #21                 // Field threshold:F
+      19: aload_0
+      20: lload         4
+      22: putfield      #25                 // Field debounceMs:J
+      25: aload_0
+      26: new           #27                 // class java/util/ArrayList
+      29: dup
+      30: invokespecial #28                 // Method java/util/ArrayList."<init>":()V
+      33: putfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+      36: aload_0
+      37: new           #27                 // class java/util/ArrayList
+      40: dup
+      41: invokespecial #28                 // Method java/util/ArrayList."<init>":()V
+      44: putfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+      47: aload_0
+      48: new           #37                 // class android/os/Handler
+      51: dup
+      52: invokestatic  #43                 // Method android/os/Looper.getMainLooper:()Landroid/os/Looper;
+      55: invokespecial #46                 // Method android/os/Handler."<init>":(Landroid/os/Looper;)V
+      58: putfield      #50                 // Field mainHandler:Landroid/os/Handler;
+      61: return
+
+  public final void start(com.openwakeword.OpenWakeWord$OnDetectionListener);
+    Code:
+       0: aload_1
+       1: ldc           #57                 // String listener
+       3: invokestatic  #63                 // Method kotlin/jvm/internal/Intrinsics.checkNotNullParameter:(Ljava/lang/Object;Ljava/lang/String;)V
+       6: aload_0
+       7: getfield      #67                 // Field isRunning:Z
+      10: ifeq          14
+      13: return
+      14: aload_0
+      15: aload_1
+      16: putfield      #70                 // Field listener:Lcom/openwakeword/OpenWakeWord$OnDetectionListener;
+      19: aload_0
+      20: iconst_1
+      21: putfield      #67                 // Field isRunning:Z
+      24: aload_0
+      25: new           #72                 // class java/lang/Thread
+      28: dup
+      29: aload_0
+      30: invokedynamic #89,  0             // InvokeDynamic #0:run:(Lcom/openwakeword/OpenWakeWord;)Ljava/lang/Runnable;
+      35: ldc           #91                 // String OpenWakeWord
+      37: invokespecial #94                 // Method java/lang/Thread."<init>":(Ljava/lang/Runnable;Ljava/lang/String;)V
+      40: putfield      #98                 // Field processingThread:Ljava/lang/Thread;
+      43: aload_0
+      44: getfield      #98                 // Field processingThread:Ljava/lang/Thread;
+      47: dup
+      48: ifnull        57
+      51: invokevirtual #100                // Method java/lang/Thread.start:()V
+      54: goto          58
+      57: pop
+      58: return
+
+  public final void stop();
+    Code:
+       0: aload_0
+       1: iconst_0
+       2: putfield      #67                 // Field isRunning:Z
+       5: aload_0
+       6: getfield      #98                 // Field processingThread:Ljava/lang/Thread;
+       9: dup
+      10: ifnull        22
+      13: ldc2_w        #102                // long 3000l
+      16: invokevirtual #107                // Method java/lang/Thread.join:(J)V
+      19: goto          23
+      22: pop
+      23: aload_0
+      24: aconst_null
+      25: putfield      #98                 // Field processingThread:Ljava/lang/Thread;
+      28: aload_0
+      29: invokespecial #110                // Method releaseAudioRecord:()V
+      32: return
+
+  public final void release();
+    Code:
+       0: aload_0
+       1: invokevirtual #115                // Method stop:()V
+       4: nop
+       5: aload_0
+       6: getfield      #119                // Field wakeWordSession:Lai/onnxruntime/OrtSession;
+       9: dup
+      10: ifnull        19
+      13: invokevirtual #124                // Method ai/onnxruntime/OrtSession.close:()V
+      16: goto          20
+      19: pop
+      20: aload_0
+      21: getfield      #127                // Field embeddingSession:Lai/onnxruntime/OrtSession;
+      24: dup
+      25: ifnull        34
+      28: invokevirtual #124                // Method ai/onnxruntime/OrtSession.close:()V
+      31: goto          35
+      34: pop
+      35: aload_0
+      36: getfield      #130                // Field melSpecSession:Lai/onnxruntime/OrtSession;
+      39: dup
+      40: ifnull        49
+      43: invokevirtual #124                // Method ai/onnxruntime/OrtSession.close:()V
+      46: goto          50
+      49: pop
+      50: aload_0
+      51: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+      54: dup
+      55: ifnull        64
+      58: invokevirtual #137                // Method ai/onnxruntime/OrtEnvironment.close:()V
+      61: goto          81
+      64: pop
+      65: goto          81
+      68: astore_1
+      69: ldc           #91                 // String OpenWakeWord
+      71: ldc           #139                // String Error releasing ONNX sessions
+      73: aload_1
+      74: checkcast     #141                // class java/lang/Throwable
+      77: invokestatic  #147                // Method android/util/Log.w:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+      80: pop
+      81: aload_0
+      82: aconst_null
+      83: putfield      #119                // Field wakeWordSession:Lai/onnxruntime/OrtSession;
+      86: aload_0
+      87: aconst_null
+      88: putfield      #127                // Field embeddingSession:Lai/onnxruntime/OrtSession;
+      91: aload_0
+      92: aconst_null
+      93: putfield      #130                // Field melSpecSession:Lai/onnxruntime/OrtSession;
+      96: aload_0
+      97: aconst_null
+      98: putfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+     101: aload_0
+     102: aconst_null
+     103: putfield      #70                 // Field listener:Lcom/openwakeword/OpenWakeWord$OnDetectionListener;
+     106: return
+    Exception table:
+       from    to  target type
+           4    65    68   Class java/lang/Exception
+
+  private final void initModels();
+    Code:
+       0: aload_0
+       1: invokestatic  #154                // Method ai/onnxruntime/OrtEnvironment.getEnvironment:()Lai/onnxruntime/OrtEnvironment;
+       4: putfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+       7: new           #156                // class ai/onnxruntime/OrtSession$SessionOptions
+      10: dup
+      11: invokespecial #157                // Method ai/onnxruntime/OrtSession$SessionOptions."<init>":()V
+      14: astore_2
+      15: aload_2
+      16: astore_3
+      17: iconst_0
+      18: istore        4
+      20: aload_3
+      21: iconst_1
+      22: invokevirtual #161                // Method ai/onnxruntime/OrtSession$SessionOptions.setIntraOpNumThreads:(I)V
+      25: aload_3
+      26: iconst_1
+      27: invokevirtual #164                // Method ai/onnxruntime/OrtSession$SessionOptions.setInterOpNumThreads:(I)V
+      30: nop
+      31: aload_2
+      32: astore_1
+      33: aload_0
+      34: aload_0
+      35: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+      38: dup
+      39: invokestatic  #168                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;)V
+      42: aload_0
+      43: ldc           #170                // String openwakeword/melspectrogram.onnx
+      45: invokespecial #174                // Method loadAsset:(Ljava/lang/String;)[B
+      48: aload_1
+      49: invokevirtual #178                // Method ai/onnxruntime/OrtEnvironment.createSession:([BLai/onnxruntime/OrtSession$SessionOptions;)Lai/onnxruntime/OrtSession;
+      52: putfield      #130                // Field melSpecSession:Lai/onnxruntime/OrtSession;
+      55: aload_0
+      56: aload_0
+      57: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+      60: dup
+      61: invokestatic  #168                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;)V
+      64: aload_0
+      65: ldc           #180                // String openwakeword/embedding_model.onnx
+      67: invokespecial #174                // Method loadAsset:(Ljava/lang/String;)[B
+      70: aload_1
+      71: invokevirtual #178                // Method ai/onnxruntime/OrtEnvironment.createSession:([BLai/onnxruntime/OrtSession$SessionOptions;)Lai/onnxruntime/OrtSession;
+      74: putfield      #127                // Field embeddingSession:Lai/onnxruntime/OrtSession;
+      77: aload_0
+      78: getfield      #17                 // Field wakeWordModelSource:Lcom/openwakeword/OpenWakeWord$ModelSource;
+      81: astore_3
+      82: aload_3
+      83: instanceof    #182                // class com/openwakeword/OpenWakeWord$ModelSource$BuiltIn
+      86: ifeq          106
+      89: aload_0
+      90: aload_3
+      91: checkcast     #182                // class com/openwakeword/OpenWakeWord$ModelSource$BuiltIn
+      94: invokevirtual #186                // Method com/openwakeword/OpenWakeWord$ModelSource$BuiltIn.getModel:()Lcom/openwakeword/OpenWakeWord$BuiltInModel;
+      97: invokevirtual #192                // Method com/openwakeword/OpenWakeWord$BuiltInModel.getAssetPath$openwakeword_release:()Ljava/lang/String;
+     100: invokespecial #174                // Method loadAsset:(Ljava/lang/String;)[B
+     103: goto          152
+     106: aload_3
+     107: instanceof    #194                // class com/openwakeword/OpenWakeWord$ModelSource$Asset
+     110: ifeq          127
+     113: aload_0
+     114: aload_3
+     115: checkcast     #194                // class com/openwakeword/OpenWakeWord$ModelSource$Asset
+     118: invokevirtual #197                // Method com/openwakeword/OpenWakeWord$ModelSource$Asset.getPath:()Ljava/lang/String;
+     121: invokespecial #174                // Method loadAsset:(Ljava/lang/String;)[B
+     124: goto          152
+     127: aload_3
+     128: instanceof    #199                // class com/openwakeword/OpenWakeWord$ModelSource$Raw
+     131: ifeq          144
+     134: aload_3
+     135: checkcast     #199                // class com/openwakeword/OpenWakeWord$ModelSource$Raw
+     138: invokevirtual #203                // Method com/openwakeword/OpenWakeWord$ModelSource$Raw.getBytes:()[B
+     141: goto          152
+     144: new           #205                // class kotlin/NoWhenBranchMatchedException
+     147: dup
+     148: invokespecial #206                // Method kotlin/NoWhenBranchMatchedException."<init>":()V
+     151: athrow
+     152: astore_2
+     153: aload_0
+     154: aload_0
+     155: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+     158: dup
+     159: invokestatic  #168                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;)V
+     162: aload_2
+     163: aload_1
+     164: invokevirtual #178                // Method ai/onnxruntime/OrtEnvironment.createSession:([BLai/onnxruntime/OrtSession$SessionOptions;)Lai/onnxruntime/OrtSession;
+     167: putfield      #119                // Field wakeWordSession:Lai/onnxruntime/OrtSession;
+     170: aload_0
+     171: aload_0
+     172: getfield      #119                // Field wakeWordSession:Lai/onnxruntime/OrtSession;
+     175: dup
+     176: invokestatic  #168                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;)V
+     179: invokevirtual #210                // Method ai/onnxruntime/OrtSession.getInputNames:()Ljava/util/Set;
+     182: dup
+     183: ldc           #212                // String getInputNames(...)
+     185: invokestatic  #215                // Method kotlin/jvm/internal/Intrinsics.checkNotNullExpressionValue:(Ljava/lang/Object;Ljava/lang/String;)V
+     188: checkcast     #217                // class java/lang/Iterable
+     191: invokestatic  #223                // Method kotlin/collections/CollectionsKt.first:(Ljava/lang/Iterable;)Ljava/lang/Object;
+     194: checkcast     #225                // class java/lang/String
+     197: putfield      #229                // Field wakeWordInputName:Ljava/lang/String;
+     200: ldc           #91                 // String OpenWakeWord
+     202: aload_0
+     203: getfield      #229                // Field wakeWordInputName:Ljava/lang/String;
+     206: invokedynamic #241,  0            // InvokeDynamic #1:makeConcatWithConstants:(Ljava/lang/String;)Ljava/lang/String;
+     211: invokestatic  #245                // Method android/util/Log.d:(Ljava/lang/String;Ljava/lang/String;)I
+     214: pop
+     215: return
+
+  private final byte[] loadAsset(java.lang.String);
+    Code:
+       0: aload_0
+       1: getfield      #13                 // Field context:Landroid/content/Context;
+       4: invokevirtual #262                // Method android/content/Context.getAssets:()Landroid/content/res/AssetManager;
+       7: aload_1
+       8: invokevirtual #268                // Method android/content/res/AssetManager.open:(Ljava/lang/String;)Ljava/io/InputStream;
+      11: checkcast     #270                // class java/io/Closeable
+      14: astore_2
+      15: aconst_null
+      16: astore_3
+      17: nop
+      18: aload_2
+      19: checkcast     #272                // class java/io/InputStream
+      22: astore        4
+      24: iconst_0
+      25: istore        5
+      27: aload         4
+      29: invokestatic  #168                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;)V
+      32: aload         4
+      34: invokestatic  #278                // Method kotlin/io/ByteStreamsKt.readBytes:(Ljava/io/InputStream;)[B
+      37: astore        4
+      39: aload_2
+      40: aload_3
+      41: invokestatic  #284                // Method kotlin/io/CloseableKt.closeFinally:(Ljava/io/Closeable;Ljava/lang/Throwable;)V
+      44: aload         4
+      46: goto          67
+      49: astore        4
+      51: aload         4
+      53: astore_3
+      54: aload         4
+      56: athrow
+      57: astore        4
+      59: aload_2
+      60: aload_3
+      61: invokestatic  #284                // Method kotlin/io/CloseableKt.closeFinally:(Ljava/io/Closeable;Ljava/lang/Throwable;)V
+      64: aload         4
+      66: athrow
+      67: areturn
+    Exception table:
+       from    to  target type
+          17    39    49   Class java/lang/Throwable
+          17    39    57   any
+          49    57    57   any
+          57    59    57   any
+
+  private final void initBuffers();
+    Code:
+       0: aload_0
+       1: ldc_w         #290                // int 160000
+       4: newarray       float
+       6: putfield      #294                // Field rawBuffer:[F
+       9: aload_0
+      10: iconst_0
+      11: putfield      #297                // Field rawWritePos:I
+      14: aload_0
+      15: lconst_0
+      16: putfield      #300                // Field rawTotalWritten:J
+      19: aload_0
+      20: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+      23: invokevirtual #303                // Method java/util/ArrayList.clear:()V
+      26: bipush        76
+      28: istore_1
+      29: iconst_0
+      30: istore_2
+      31: iload_2
+      32: iload_1
+      33: if_icmpge     93
+      36: iload_2
+      37: istore_3
+      38: iconst_0
+      39: istore        4
+      41: aload_0
+      42: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+      45: iconst_0
+      46: istore        5
+      48: bipush        32
+      50: newarray       float
+      52: astore        6
+      54: astore        7
+      56: iload         5
+      58: bipush        32
+      60: if_icmpge     79
+      63: iload         5
+      65: istore        8
+      67: aload         6
+      69: iload         8
+      71: fconst_1
+      72: fastore
+      73: iinc          5, 1
+      76: goto          56
+      79: aload         7
+      81: aload         6
+      83: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+      86: pop
+      87: iinc          2, 1
+      90: goto          31
+      93: aload_0
+      94: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+      97: invokevirtual #303                // Method java/util/ArrayList.clear:()V
+     100: bipush        16
+     102: istore_1
+     103: iconst_0
+     104: istore_2
+     105: iload_2
+     106: iload_1
+     107: if_icmpge     133
+     110: iload_2
+     111: istore_3
+     112: iconst_0
+     113: istore        4
+     115: aload_0
+     116: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     119: bipush        96
+     121: newarray       float
+     123: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     126: pop
+     127: iinc          2, 1
+     130: goto          105
+     133: aload_0
+     134: iconst_0
+     135: putfield      #310                // Field predictionCount:I
+     138: aload_0
+     139: lconst_0
+     140: putfield      #313                // Field lastDetectionTime:J
+     143: return
+
+  private final boolean initAudioRecord();
+    Code:
+       0: aload_0
+       1: getfield      #13                 // Field context:Landroid/content/Context;
+       4: ldc_w         #320                // String android.permission.RECORD_AUDIO
+       7: invokestatic  #326                // Method androidx/core/content/ContextCompat.checkSelfPermission:(Landroid/content/Context;Ljava/lang/String;)I
+      10: ifeq          15
+      13: iconst_0
+      14: ireturn
+      15: sipush        16000
+      18: bipush        16
+      20: iconst_2
+      21: invokestatic  #332                // Method android/media/AudioRecord.getMinBufferSize:(III)I
+      24: istore_1
+      25: iload_1
+      26: tableswitch   { // -2 to -1
+                    -2: 48
+                    -1: 48
+               default: 50
+          }
+      48: iconst_0
+      49: ireturn
+      50: nop
+      51: aload_0
+      52: new           #328                // class android/media/AudioRecord
+      55: dup
+      56: bipush        6
+      58: sipush        16000
+      61: bipush        16
+      63: iconst_2
+      64: iload_1
+      65: sipush        5120
+      68: invokestatic  #338                // Method kotlin/ranges/RangesKt.coerceAtLeast:(II)I
+      71: invokespecial #341                // Method android/media/AudioRecord."<init>":(IIIII)V
+      74: putfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+      77: aload_0
+      78: getfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+      81: dup
+      82: ifnull        100
+      85: invokevirtual #349                // Method android/media/AudioRecord.getState:()I
+      88: iconst_1
+      89: if_icmpne     96
+      92: iconst_1
+      93: goto          102
+      96: iconst_0
+      97: goto          102
+     100: pop
+     101: iconst_0
+     102: istore_2
+     103: goto          122
+     106: astore_3
+     107: ldc           #91                 // String OpenWakeWord
+     109: ldc_w         #351                // String Failed to create AudioRecord
+     112: aload_3
+     113: checkcast     #141                // class java/lang/Throwable
+     116: invokestatic  #353                // Method android/util/Log.e:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+     119: pop
+     120: iconst_0
+     121: istore_2
+     122: iload_2
+     123: ireturn
+    Exception table:
+       from    to  target type
+          50   103   106   Class java/lang/Exception
+
+  private final void releaseAudioRecord();
+    Code:
+       0: nop
+       1: aload_0
+       2: getfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+       5: astore_1
+       6: aload_1
+       7: dup
+       8: ifnull        17
+      11: invokevirtual #355                // Method android/media/AudioRecord.stop:()V
+      14: goto          22
+      17: pop
+      18: goto          22
+      21: astore_1
+      22: nop
+      23: aload_0
+      24: getfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+      27: astore_1
+      28: aload_1
+      29: dup
+      30: ifnull        39
+      33: invokevirtual #357                // Method android/media/AudioRecord.release:()V
+      36: goto          44
+      39: pop
+      40: goto          44
+      43: astore_1
+      44: aload_0
+      45: aconst_null
+      46: putfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+      49: return
+    Exception table:
+       from    to  target type
+           0    18    21   Class java/lang/Exception
+          22    40    43   Class java/lang/Exception
+
+  private final void audioLoop();
+    Code:
+       0: aload_0
+       1: getfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+       4: dup
+       5: ifnull        17
+       8: invokevirtual #361                // Method android/media/AudioRecord.startRecording:()V
+      11: getstatic     #367                // Field kotlin/Unit.INSTANCE:Lkotlin/Unit;
+      14: goto          19
+      17: pop
+      18: aconst_null
+      19: ifnonnull     23
+      22: return
+      23: sipush        1280
+      26: newarray       short
+      28: astore_1
+      29: aload_0
+      30: getfield      #67                 // Field isRunning:Z
+      33: ifeq          488
+      36: aload_0
+      37: getfield      #345                // Field audioRecord:Landroid/media/AudioRecord;
+      40: dup
+      41: ifnull        55
+      44: aload_1
+      45: iconst_0
+      46: sipush        1280
+      49: invokevirtual #371                // Method android/media/AudioRecord.read:([SII)I
+      52: goto          59
+      55: pop
+      56: goto          488
+      59: istore_2
+      60: iload_2
+      61: sipush        1280
+      64: if_icmpne     29
+      67: aload_0
+      68: aload_1
+      69: invokespecial #375                // Method addToRawBuffer:([S)V
+      72: aload_0
+      73: getfield      #300                // Field rawTotalWritten:J
+      76: ldc2_w        #376                // long 1760l
+      79: lcmp
+      80: iflt          29
+      83: aload_0
+      84: sipush        1760
+      87: invokespecial #381                // Method getLastNSamples:(I)[F
+      90: astore_3
+      91: aload_0
+      92: aload_3
+      93: invokespecial #385                // Method computeMelSpectrogram:([F)Ljava/util/List;
+      96: dup
+      97: ifnonnull     104
+     100: pop
+     101: goto          29
+     104: astore        4
+     106: aload         4
+     108: invokeinterface #391,  1          // InterfaceMethod java/util/List.iterator:()Ljava/util/Iterator;
+     113: astore        5
+     115: aload         5
+     117: invokeinterface #396,  1          // InterfaceMethod java/util/Iterator.hasNext:()Z
+     122: ifeq          150
+     125: aload         5
+     127: invokeinterface #400,  1          // InterfaceMethod java/util/Iterator.next:()Ljava/lang/Object;
+     132: checkcast     #316                // class "[F"
+     135: astore        6
+     137: aload_0
+     138: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     141: aload         6
+     143: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     146: pop
+     147: goto          115
+     150: aload_0
+     151: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     154: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     157: sipush        970
+     160: if_icmple     175
+     163: aload_0
+     164: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     167: iconst_0
+     168: invokevirtual #407                // Method java/util/ArrayList.remove:(I)Ljava/lang/Object;
+     171: pop
+     172: goto          150
+     175: aload_0
+     176: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     179: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     182: bipush        76
+     184: if_icmplt     304
+     187: aload_0
+     188: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     191: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     194: bipush        76
+     196: isub
+     197: istore        5
+     199: new           #27                 // class java/util/ArrayList
+     202: dup
+     203: bipush        76
+     205: invokespecial #409                // Method java/util/ArrayList."<init>":(I)V
+     208: astore        6
+     210: iload         5
+     212: istore        7
+     214: aload_0
+     215: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     218: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     221: istore        8
+     223: iload         7
+     225: iload         8
+     227: if_icmpge     251
+     230: aload         6
+     232: aload_0
+     233: getfield      #32                 // Field melBuffer:Ljava/util/ArrayList;
+     236: iload         7
+     238: invokevirtual #412                // Method java/util/ArrayList.get:(I)Ljava/lang/Object;
+     241: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     244: pop
+     245: iinc          7, 1
+     248: goto          223
+     251: aload_0
+     252: aload         6
+     254: checkcast     #387                // class java/util/List
+     257: invokespecial #416                // Method computeEmbedding:(Ljava/util/List;)[F
+     260: dup
+     261: ifnonnull     268
+     264: pop
+     265: goto          29
+     268: astore        7
+     270: aload_0
+     271: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     274: aload         7
+     276: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     279: pop
+     280: aload_0
+     281: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     284: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     287: bipush        120
+     289: if_icmple     304
+     292: aload_0
+     293: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     296: iconst_0
+     297: invokevirtual #407                // Method java/util/ArrayList.remove:(I)Ljava/lang/Object;
+     300: pop
+     301: goto          280
+     304: aload_0
+     305: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     308: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     311: bipush        16
+     313: if_icmplt     29
+     316: aload_0
+     317: getfield      #310                // Field predictionCount:I
+     320: istore        5
+     322: aload_0
+     323: iload         5
+     325: iconst_1
+     326: iadd
+     327: putfield      #310                // Field predictionCount:I
+     330: aload_0
+     331: getfield      #310                // Field predictionCount:I
+     334: iconst_5
+     335: if_icmple     29
+     338: aload_0
+     339: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     342: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     345: bipush        16
+     347: isub
+     348: istore        5
+     350: new           #27                 // class java/util/ArrayList
+     353: dup
+     354: bipush        16
+     356: invokespecial #409                // Method java/util/ArrayList."<init>":(I)V
+     359: astore        6
+     361: iload         5
+     363: istore        7
+     365: aload_0
+     366: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     369: invokevirtual #403                // Method java/util/ArrayList.size:()I
+     372: istore        8
+     374: iload         7
+     376: iload         8
+     378: if_icmpge     402
+     381: aload         6
+     383: aload_0
+     384: getfield      #35                 // Field featureBuffer:Ljava/util/ArrayList;
+     387: iload         7
+     389: invokevirtual #412                // Method java/util/ArrayList.get:(I)Ljava/lang/Object;
+     392: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     395: pop
+     396: iinc          7, 1
+     399: goto          374
+     402: aload_0
+     403: aload         6
+     405: checkcast     #387                // class java/util/List
+     408: invokespecial #420                // Method runWakeWordModel:(Ljava/util/List;)F
+     411: fstore        7
+     413: fload         7
+     415: aload_0
+     416: getfield      #21                 // Field threshold:F
+     419: fcmpl
+     420: iflt          29
+     423: invokestatic  #426                // Method java/lang/System.currentTimeMillis:()J
+     426: lstore        8
+     428: lload         8
+     430: aload_0
+     431: getfield      #313                // Field lastDetectionTime:J
+     434: lsub
+     435: aload_0
+     436: getfield      #25                 // Field debounceMs:J
+     439: lcmp
+     440: ifle          29
+     443: aload_0
+     444: lload         8
+     446: putfield      #313                // Field lastDetectionTime:J
+     449: ldc           #91                 // String OpenWakeWord
+     451: fload         7
+     453: invokedynamic #431,  0            // InvokeDynamic #2:makeConcatWithConstants:(F)Ljava/lang/String;
+     458: invokestatic  #245                // Method android/util/Log.d:(Ljava/lang/String;Ljava/lang/String;)I
+     461: pop
+     462: aload_0
+     463: getfield      #70                 // Field listener:Lcom/openwakeword/OpenWakeWord$OnDetectionListener;
+     466: astore        10
+     468: aload_0
+     469: getfield      #50                 // Field mainHandler:Landroid/os/Handler;
+     472: aload         10
+     474: fload         7
+     476: invokedynamic #439,  0            // InvokeDynamic #3:run:(Lcom/openwakeword/OpenWakeWord$OnDetectionListener;F)Ljava/lang/Runnable;
+     481: invokevirtual #443                // Method android/os/Handler.post:(Ljava/lang/Runnable;)Z
+     484: pop
+     485: goto          29
+     488: return
+
+  private final void addToRawBuffer(short[]);
+    Code:
+       0: iconst_0
+       1: istore_2
+       2: aload_1
+       3: arraylength
+       4: istore_3
+       5: iload_2
+       6: iload_3
+       7: if_icmpge     73
+      10: aload_1
+      11: iload_2
+      12: saload
+      13: istore        4
+      15: aload_0
+      16: getfield      #294                // Field rawBuffer:[F
+      19: dup
+      20: ifnonnull     31
+      23: pop
+      24: ldc_w         #459                // String rawBuffer
+      27: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+      30: aconst_null
+      31: aload_0
+      32: getfield      #297                // Field rawWritePos:I
+      35: iload         4
+      37: i2f
+      38: fastore
+      39: aload_0
+      40: aload_0
+      41: getfield      #297                // Field rawWritePos:I
+      44: iconst_1
+      45: iadd
+      46: aload_0
+      47: getfield      #294                // Field rawBuffer:[F
+      50: dup
+      51: ifnonnull     62
+      54: pop
+      55: ldc_w         #459                // String rawBuffer
+      58: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+      61: aconst_null
+      62: arraylength
+      63: irem
+      64: putfield      #297                // Field rawWritePos:I
+      67: iinc          2, 1
+      70: goto          5
+      73: aload_0
+      74: aload_0
+      75: getfield      #300                // Field rawTotalWritten:J
+      78: aload_1
+      79: arraylength
+      80: i2l
+      81: ladd
+      82: putfield      #300                // Field rawTotalWritten:J
+      85: return
+
+  private final float[] getLastNSamples(int);
+    Code:
+       0: iload_1
+       1: newarray       float
+       3: astore_2
+       4: aload_0
+       5: getfield      #294                // Field rawBuffer:[F
+       8: dup
+       9: ifnonnull     20
+      12: pop
+      13: ldc_w         #459                // String rawBuffer
+      16: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+      19: aconst_null
+      20: arraylength
+      21: istore        4
+      23: aload_0
+      24: getfield      #300                // Field rawTotalWritten:J
+      27: l2i
+      28: istore        5
+      30: iload_1
+      31: iload         4
+      33: iload         5
+      35: invokestatic  #470                // Method java/lang/Math.min:(II)I
+      38: invokestatic  #470                // Method java/lang/Math.min:(II)I
+      41: istore_3
+      42: aload_0
+      43: getfield      #297                // Field rawWritePos:I
+      46: iload_3
+      47: isub
+      48: aload_0
+      49: getfield      #294                // Field rawBuffer:[F
+      52: dup
+      53: ifnonnull     64
+      56: pop
+      57: ldc_w         #459                // String rawBuffer
+      60: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+      63: aconst_null
+      64: arraylength
+      65: iadd
+      66: aload_0
+      67: getfield      #294                // Field rawBuffer:[F
+      70: dup
+      71: ifnonnull     82
+      74: pop
+      75: ldc_w         #459                // String rawBuffer
+      78: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+      81: aconst_null
+      82: arraylength
+      83: irem
+      84: istore        4
+      86: iconst_0
+      87: istore        5
+      89: iload         5
+      91: iload_3
+      92: if_icmpge     152
+      95: aload_2
+      96: iload_1
+      97: iload_3
+      98: isub
+      99: iload         5
+     101: iadd
+     102: aload_0
+     103: getfield      #294                // Field rawBuffer:[F
+     106: dup
+     107: ifnonnull     118
+     110: pop
+     111: ldc_w         #459                // String rawBuffer
+     114: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+     117: aconst_null
+     118: iload         4
+     120: faload
+     121: fastore
+     122: iload         4
+     124: iconst_1
+     125: iadd
+     126: aload_0
+     127: getfield      #294                // Field rawBuffer:[F
+     130: dup
+     131: ifnonnull     142
+     134: pop
+     135: ldc_w         #459                // String rawBuffer
+     138: invokestatic  #463                // Method kotlin/jvm/internal/Intrinsics.throwUninitializedPropertyAccessException:(Ljava/lang/String;)V
+     141: aconst_null
+     142: arraylength
+     143: irem
+     144: istore        4
+     146: iinc          5, 1
+     149: goto          89
+     152: aload_2
+     153: areturn
+
+  private final java.util.List<float[]> computeMelSpectrogram(float[]);
+    Code:
+       0: aload_0
+       1: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+       4: dup
+       5: ifnonnull     11
+       8: pop
+       9: aconst_null
+      10: areturn
+      11: astore_2
+      12: aload_0
+      13: getfield      #130                // Field melSpecSession:Lai/onnxruntime/OrtSession;
+      16: dup
+      17: ifnonnull     23
+      20: pop
+      21: aconst_null
+      22: areturn
+      23: astore_3
+      24: nop
+      25: aload_2
+      26: aload_1
+      27: invokestatic  #481                // Method java/nio/FloatBuffer.wrap:([F)Ljava/nio/FloatBuffer;
+      30: iconst_2
+      31: newarray       long
+      33: astore        4
+      35: aload         4
+      37: iconst_0
+      38: lconst_1
+      39: lastore
+      40: aload         4
+      42: iconst_1
+      43: aload_1
+      44: arraylength
+      45: i2l
+      46: lastore
+      47: aload         4
+      49: invokestatic  #487                // Method ai/onnxruntime/OnnxTensor.createTensor:(Lai/onnxruntime/OrtEnvironment;Ljava/nio/FloatBuffer;[J)Lai/onnxruntime/OnnxTensor;
+      52: checkcast     #489                // class java/lang/AutoCloseable
+      55: astore        4
+      57: aconst_null
+      58: astore        5
+      60: nop
+      61: aload         4
+      63: checkcast     #483                // class ai/onnxruntime/OnnxTensor
+      66: astore        6
+      68: iconst_0
+      69: istore        7
+      71: aload_3
+      72: ldc_w         #491                // String input
+      75: aload         6
+      77: invokestatic  #497                // Method kotlin/TuplesKt.to:(Ljava/lang/Object;Ljava/lang/Object;)Lkotlin/Pair;
+      80: invokestatic  #503                // Method kotlin/collections/MapsKt.mapOf:(Lkotlin/Pair;)Ljava/util/Map;
+      83: invokevirtual #506                // Method ai/onnxruntime/OrtSession.run:(Ljava/util/Map;)Lai/onnxruntime/OrtSession$Result;
+      86: checkcast     #489                // class java/lang/AutoCloseable
+      89: astore        8
+      91: aconst_null
+      92: astore        9
+      94: nop
+      95: aload         8
+      97: checkcast     #508                // class ai/onnxruntime/OrtSession$Result
+     100: astore        10
+     102: iconst_0
+     103: istore        11
+     105: aload         10
+     107: iconst_0
+     108: invokevirtual #511                // Method ai/onnxruntime/OrtSession$Result.get:(I)Lai/onnxruntime/OnnxValue;
+     111: dup
+     112: ldc_w         #513                // String null cannot be cast to non-null type ai.onnxruntime.OnnxTensor
+     115: invokestatic  #515                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;Ljava/lang/String;)V
+     118: checkcast     #483                // class ai/onnxruntime/OnnxTensor
+     121: astore        12
+     123: aload         12
+     125: invokevirtual #519                // Method ai/onnxruntime/OnnxTensor.getInfo:()Lai/onnxruntime/TensorInfo;
+     128: invokevirtual #525                // Method ai/onnxruntime/TensorInfo.getShape:()[J
+     131: astore        13
+     133: aload         12
+     135: invokevirtual #529                // Method ai/onnxruntime/OnnxTensor.getFloatBuffer:()Ljava/nio/FloatBuffer;
+     138: astore        14
+     140: aload         13
+     142: iconst_0
+     143: laload
+     144: l2i
+     145: istore        15
+     147: aload         13
+     149: iconst_1
+     150: laload
+     151: aload         13
+     153: iconst_2
+     154: laload
+     155: lmul
+     156: aload         13
+     158: iconst_3
+     159: laload
+     160: lmul
+     161: l2i
+     162: istore        16
+     164: new           #27                 // class java/util/ArrayList
+     167: dup
+     168: iload         15
+     170: invokespecial #409                // Method java/util/ArrayList."<init>":(I)V
+     173: astore        17
+     175: aload         17
+     177: astore        18
+     179: iconst_0
+     180: istore        19
+     182: iconst_0
+     183: istore        20
+     185: iload         20
+     187: iload         15
+     189: if_icmpge     262
+     192: bipush        32
+     194: newarray       float
+     196: astore        21
+     198: iload         20
+     200: iload         16
+     202: imul
+     203: iload         16
+     205: iadd
+     206: bipush        32
+     208: isub
+     209: istore        22
+     211: iconst_0
+     212: istore        23
+     214: iload         23
+     216: bipush        32
+     218: if_icmpge     248
+     221: aload         21
+     223: iload         23
+     225: aload         14
+     227: iload         22
+     229: iload         23
+     231: iadd
+     232: invokevirtual #532                // Method java/nio/FloatBuffer.get:(I)F
+     235: ldc_w         #533                // float 10.0f
+     238: fdiv
+     239: fconst_2
+     240: fadd
+     241: fastore
+     242: iinc          23, 1
+     245: goto          214
+     248: aload         18
+     250: aload         21
+     252: invokevirtual #307                // Method java/util/ArrayList.add:(Ljava/lang/Object;)Z
+     255: pop
+     256: iinc          20, 1
+     259: goto          185
+     262: nop
+     263: aload         17
+     265: nop
+     266: astore        10
+     268: aload         8
+     270: aload         9
+     272: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     275: aload         10
+     277: goto          301
+     280: astore        10
+     282: aload         10
+     284: astore        9
+     286: aload         10
+     288: athrow
+     289: astore        10
+     291: aload         8
+     293: aload         9
+     295: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     298: aload         10
+     300: athrow
+     301: nop
+     302: astore        6
+     304: aload         4
+     306: aload         5
+     308: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     311: aload         6
+     313: goto          337
+     316: astore        6
+     318: aload         6
+     320: astore        5
+     322: aload         6
+     324: athrow
+     325: astore        6
+     327: aload         4
+     329: aload         5
+     331: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     334: aload         6
+     336: athrow
+     337: checkcast     #387                // class java/util/List
+     340: astore        4
+     342: goto          364
+     345: astore        5
+     347: ldc           #91                 // String OpenWakeWord
+     349: ldc_w         #540                // String Mel spectrogram error
+     352: aload         5
+     354: checkcast     #141                // class java/lang/Throwable
+     357: invokestatic  #353                // Method android/util/Log.e:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+     360: pop
+     361: aconst_null
+     362: astore        4
+     364: aload         4
+     366: areturn
+    Exception table:
+       from    to  target type
+          94   268   280   Class java/lang/Throwable
+          94   268   289   any
+         280   289   289   any
+         289   291   289   any
+          60   304   316   Class java/lang/Throwable
+          60   304   325   any
+         316   325   325   any
+         325   327   325   any
+          24   342   345   Class java/lang/Exception
+
+  private final float[] computeEmbedding(java.util.List<float[]>);
+    Code:
+       0: aload_0
+       1: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+       4: dup
+       5: ifnonnull     11
+       8: pop
+       9: aconst_null
+      10: areturn
+      11: astore_2
+      12: aload_0
+      13: getfield      #127                // Field embeddingSession:Lai/onnxruntime/OrtSession;
+      16: dup
+      17: ifnonnull     23
+      20: pop
+      21: aconst_null
+      22: areturn
+      23: astore_3
+      24: nop
+      25: sipush        2432
+      28: newarray       float
+      30: astore        4
+      32: iconst_0
+      33: istore        5
+      35: iload         5
+      37: bipush        76
+      39: if_icmpge     69
+      42: aload_1
+      43: iload         5
+      45: invokeinterface #562,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+      50: iconst_0
+      51: aload         4
+      53: iload         5
+      55: bipush        32
+      57: imul
+      58: bipush        32
+      60: invokestatic  #566                // Method java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V
+      63: iinc          5, 1
+      66: goto          35
+      69: aload_2
+      70: aload         4
+      72: invokestatic  #481                // Method java/nio/FloatBuffer.wrap:([F)Ljava/nio/FloatBuffer;
+      75: iconst_4
+      76: newarray       long
+      78: astore        5
+      80: aload         5
+      82: iconst_0
+      83: lconst_1
+      84: lastore
+      85: aload         5
+      87: iconst_1
+      88: ldc2_w        #567                // long 76l
+      91: lastore
+      92: aload         5
+      94: iconst_2
+      95: ldc2_w        #569                // long 32l
+      98: lastore
+      99: aload         5
+     101: iconst_3
+     102: lconst_1
+     103: lastore
+     104: aload         5
+     106: invokestatic  #487                // Method ai/onnxruntime/OnnxTensor.createTensor:(Lai/onnxruntime/OrtEnvironment;Ljava/nio/FloatBuffer;[J)Lai/onnxruntime/OnnxTensor;
+     109: checkcast     #489                // class java/lang/AutoCloseable
+     112: astore        5
+     114: aconst_null
+     115: astore        6
+     117: nop
+     118: aload         5
+     120: checkcast     #483                // class ai/onnxruntime/OnnxTensor
+     123: astore        7
+     125: iconst_0
+     126: istore        8
+     128: aload_3
+     129: ldc_w         #572                // String input_1
+     132: aload         7
+     134: invokestatic  #497                // Method kotlin/TuplesKt.to:(Ljava/lang/Object;Ljava/lang/Object;)Lkotlin/Pair;
+     137: invokestatic  #503                // Method kotlin/collections/MapsKt.mapOf:(Lkotlin/Pair;)Ljava/util/Map;
+     140: invokevirtual #506                // Method ai/onnxruntime/OrtSession.run:(Ljava/util/Map;)Lai/onnxruntime/OrtSession$Result;
+     143: checkcast     #489                // class java/lang/AutoCloseable
+     146: astore        9
+     148: aconst_null
+     149: astore        10
+     151: nop
+     152: aload         9
+     154: checkcast     #508                // class ai/onnxruntime/OrtSession$Result
+     157: astore        11
+     159: iconst_0
+     160: istore        12
+     162: aload         11
+     164: iconst_0
+     165: invokevirtual #511                // Method ai/onnxruntime/OrtSession$Result.get:(I)Lai/onnxruntime/OnnxValue;
+     168: dup
+     169: ldc_w         #513                // String null cannot be cast to non-null type ai.onnxruntime.OnnxTensor
+     172: invokestatic  #515                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;Ljava/lang/String;)V
+     175: checkcast     #483                // class ai/onnxruntime/OnnxTensor
+     178: invokevirtual #529                // Method ai/onnxruntime/OnnxTensor.getFloatBuffer:()Ljava/nio/FloatBuffer;
+     181: astore        13
+     183: iconst_0
+     184: istore        14
+     186: bipush        96
+     188: newarray       float
+     190: astore        15
+     192: iload         14
+     194: bipush        96
+     196: if_icmpge     221
+     199: iload         14
+     201: istore        16
+     203: aload         15
+     205: iload         16
+     207: aload         13
+     209: iload         16
+     211: invokevirtual #532                // Method java/nio/FloatBuffer.get:(I)F
+     214: fastore
+     215: iinc          14, 1
+     218: goto          192
+     221: aload         15
+     223: astore        11
+     225: aload         9
+     227: aload         10
+     229: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     232: aload         11
+     234: goto          258
+     237: astore        11
+     239: aload         11
+     241: astore        10
+     243: aload         11
+     245: athrow
+     246: astore        11
+     248: aload         9
+     250: aload         10
+     252: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     255: aload         11
+     257: athrow
+     258: nop
+     259: astore        7
+     261: aload         5
+     263: aload         6
+     265: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     268: aload         7
+     270: goto          294
+     273: astore        7
+     275: aload         7
+     277: astore        6
+     279: aload         7
+     281: athrow
+     282: astore        7
+     284: aload         5
+     286: aload         6
+     288: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     291: aload         7
+     293: athrow
+     294: astore        4
+     296: goto          318
+     299: astore        5
+     301: ldc           #91                 // String OpenWakeWord
+     303: ldc_w         #574                // String Embedding error
+     306: aload         5
+     308: checkcast     #141                // class java/lang/Throwable
+     311: invokestatic  #353                // Method android/util/Log.e:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+     314: pop
+     315: aconst_null
+     316: astore        4
+     318: aload         4
+     320: areturn
+    Exception table:
+       from    to  target type
+         151   225   237   Class java/lang/Throwable
+         151   225   246   any
+         237   246   246   any
+         246   248   246   any
+         117   261   273   Class java/lang/Throwable
+         117   261   282   any
+         273   282   282   any
+         282   284   282   any
+          24   296   299   Class java/lang/Exception
+
+  private final float runWakeWordModel(java.util.List<float[]>);
+    Code:
+       0: aload_0
+       1: getfield      #134                // Field ortEnv:Lai/onnxruntime/OrtEnvironment;
+       4: dup
+       5: ifnonnull     11
+       8: pop
+       9: fconst_0
+      10: freturn
+      11: astore_2
+      12: aload_0
+      13: getfield      #119                // Field wakeWordSession:Lai/onnxruntime/OrtSession;
+      16: dup
+      17: ifnonnull     23
+      20: pop
+      21: fconst_0
+      22: freturn
+      23: astore_3
+      24: aload_0
+      25: getfield      #229                // Field wakeWordInputName:Ljava/lang/String;
+      28: dup
+      29: ifnonnull     35
+      32: pop
+      33: fconst_0
+      34: freturn
+      35: astore        4
+      37: nop
+      38: sipush        1536
+      41: newarray       float
+      43: astore        5
+      45: iconst_0
+      46: istore        6
+      48: iload         6
+      50: bipush        16
+      52: if_icmpge     82
+      55: aload_1
+      56: iload         6
+      58: invokeinterface #562,  2          // InterfaceMethod java/util/List.get:(I)Ljava/lang/Object;
+      63: iconst_0
+      64: aload         5
+      66: iload         6
+      68: bipush        96
+      70: imul
+      71: bipush        96
+      73: invokestatic  #566                // Method java/lang/System.arraycopy:(Ljava/lang/Object;ILjava/lang/Object;II)V
+      76: iinc          6, 1
+      79: goto          48
+      82: aload_2
+      83: aload         5
+      85: invokestatic  #481                // Method java/nio/FloatBuffer.wrap:([F)Ljava/nio/FloatBuffer;
+      88: iconst_3
+      89: newarray       long
+      91: astore        6
+      93: aload         6
+      95: iconst_0
+      96: lconst_1
+      97: lastore
+      98: aload         6
+     100: iconst_1
+     101: ldc2_w        #580                // long 16l
+     104: lastore
+     105: aload         6
+     107: iconst_2
+     108: ldc2_w        #582                // long 96l
+     111: lastore
+     112: aload         6
+     114: invokestatic  #487                // Method ai/onnxruntime/OnnxTensor.createTensor:(Lai/onnxruntime/OrtEnvironment;Ljava/nio/FloatBuffer;[J)Lai/onnxruntime/OnnxTensor;
+     117: checkcast     #489                // class java/lang/AutoCloseable
+     120: astore        6
+     122: aconst_null
+     123: astore        7
+     125: nop
+     126: aload         6
+     128: checkcast     #483                // class ai/onnxruntime/OnnxTensor
+     131: astore        8
+     133: iconst_0
+     134: istore        9
+     136: aload_3
+     137: aload         4
+     139: aload         8
+     141: invokestatic  #497                // Method kotlin/TuplesKt.to:(Ljava/lang/Object;Ljava/lang/Object;)Lkotlin/Pair;
+     144: invokestatic  #503                // Method kotlin/collections/MapsKt.mapOf:(Lkotlin/Pair;)Ljava/util/Map;
+     147: invokevirtual #506                // Method ai/onnxruntime/OrtSession.run:(Ljava/util/Map;)Lai/onnxruntime/OrtSession$Result;
+     150: checkcast     #489                // class java/lang/AutoCloseable
+     153: astore        10
+     155: aconst_null
+     156: astore        11
+     158: nop
+     159: aload         10
+     161: checkcast     #508                // class ai/onnxruntime/OrtSession$Result
+     164: astore        12
+     166: iconst_0
+     167: istore        13
+     169: aload         12
+     171: iconst_0
+     172: invokevirtual #511                // Method ai/onnxruntime/OrtSession$Result.get:(I)Lai/onnxruntime/OnnxValue;
+     175: dup
+     176: ldc_w         #513                // String null cannot be cast to non-null type ai.onnxruntime.OnnxTensor
+     179: invokestatic  #515                // Method kotlin/jvm/internal/Intrinsics.checkNotNull:(Ljava/lang/Object;Ljava/lang/String;)V
+     182: checkcast     #483                // class ai/onnxruntime/OnnxTensor
+     185: invokevirtual #529                // Method ai/onnxruntime/OnnxTensor.getFloatBuffer:()Ljava/nio/FloatBuffer;
+     188: iconst_0
+     189: invokevirtual #532                // Method java/nio/FloatBuffer.get:(I)F
+     192: fstore        12
+     194: aload         10
+     196: aload         11
+     198: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     201: fload         12
+     203: goto          227
+     206: astore        12
+     208: aload         12
+     210: astore        11
+     212: aload         12
+     214: athrow
+     215: astore        12
+     217: aload         10
+     219: aload         11
+     221: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     224: aload         12
+     226: athrow
+     227: nop
+     228: fstore        8
+     230: aload         6
+     232: aload         7
+     234: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     237: fload         8
+     239: goto          263
+     242: astore        8
+     244: aload         8
+     246: astore        7
+     248: aload         8
+     250: athrow
+     251: astore        8
+     253: aload         6
+     255: aload         7
+     257: invokestatic  #538                // Method kotlin/jdk7/AutoCloseableKt.closeFinally:(Ljava/lang/AutoCloseable;Ljava/lang/Throwable;)V
+     260: aload         8
+     262: athrow
+     263: fstore        5
+     265: goto          287
+     268: astore        6
+     270: ldc           #91                 // String OpenWakeWord
+     272: ldc_w         #585                // String Wake word model error
+     275: aload         6
+     277: checkcast     #141                // class java/lang/Throwable
+     280: invokestatic  #353                // Method android/util/Log.e:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+     283: pop
+     284: fconst_0
+     285: fstore        5
+     287: fload         5
+     289: freturn
+    Exception table:
+       from    to  target type
+         158   194   206   Class java/lang/Throwable
+         158   194   215   any
+         206   215   215   any
+         215   217   215   any
+         125   230   242   Class java/lang/Throwable
+         125   230   251   any
+         242   251   251   any
+         251   253   251   any
+          37   265   268   Class java/lang/Exception
+
+  private static final void start$lambda$0(com.openwakeword.OpenWakeWord);
+    Code:
+       0: aload_0
+       1: ldc_w         #590                // String this$0
+       4: invokestatic  #63                 // Method kotlin/jvm/internal/Intrinsics.checkNotNullParameter:(Ljava/lang/Object;Ljava/lang/String;)V
+       7: bipush        -16
+       9: invokestatic  #595                // Method android/os/Process.setThreadPriority:(I)V
+      12: nop
+      13: aload_0
+      14: invokespecial #597                // Method initModels:()V
+      17: aload_0
+      18: invokespecial #599                // Method initBuffers:()V
+      21: aload_0
+      22: invokespecial #601                // Method initAudioRecord:()Z
+      25: ifne          43
+      28: ldc           #91                 // String OpenWakeWord
+      30: ldc_w         #603                // String Failed to initialize AudioRecord – missing RECORD_AUDIO permission?
+      33: invokestatic  #605                // Method android/util/Log.e:(Ljava/lang/String;Ljava/lang/String;)I
+      36: pop
+      37: nop
+      38: aload_0
+      39: invokespecial #110                // Method releaseAudioRecord:()V
+      42: return
+      43: aload_0
+      44: invokespecial #607                // Method audioLoop:()V
+      47: aload_0
+      48: invokespecial #110                // Method releaseAudioRecord:()V
+      51: goto          82
+      54: astore_1
+      55: ldc           #91                 // String OpenWakeWord
+      57: ldc_w         #609                // String Error in processing thread
+      60: aload_1
+      61: checkcast     #141                // class java/lang/Throwable
+      64: invokestatic  #353                // Method android/util/Log.e:(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)I
+      67: pop
+      68: aload_0
+      69: invokespecial #110                // Method releaseAudioRecord:()V
+      72: goto          82
+      75: astore_1
+      76: aload_0
+      77: invokespecial #110                // Method releaseAudioRecord:()V
+      80: aload_1
+      81: athrow
+      82: return
+    Exception table:
+       from    to  target type
+          12    38    54   Class java/lang/Exception
+          43    47    54   Class java/lang/Exception
+          12    38    75   any
+          43    47    75   any
+          54    68    75   any
+          75    76    75   any
+
+  private static final void audioLoop$lambda$5(com.openwakeword.OpenWakeWord$OnDetectionListener, float);
+    Code:
+       0: aload_0
+       1: dup
+       2: ifnull        14
+       5: fload_1
+       6: invokeinterface #615,  2          // InterfaceMethod com/openwakeword/OpenWakeWord$OnDetectionListener.onDetected:(F)V
+      11: goto          15
+      14: pop
+      15: return
+
+  public com.openwakeword.OpenWakeWord(android.content.Context, com.openwakeword.OpenWakeWord$ModelSource, float, long, kotlin.jvm.internal.DefaultConstructorMarker);
+    Code:
+       0: aload_0
+       1: aload_1
+       2: aload_2
+       3: fload_3
+       4: lload         4
+       6: invokespecial #620                // Method "<init>":(Landroid/content/Context;Lcom/openwakeword/OpenWakeWord$ModelSource;FJ)V
+       9: return
+
+  static {};
+    Code:
+       0: new           #625                // class com/openwakeword/OpenWakeWord$Companion
+       3: dup
+       4: aconst_null
+       5: invokespecial #628                // Method com/openwakeword/OpenWakeWord$Companion."<init>":(Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+       8: putstatic     #632                // Field Companion:Lcom/openwakeword/OpenWakeWord$Companion;
+      11: return
+}
