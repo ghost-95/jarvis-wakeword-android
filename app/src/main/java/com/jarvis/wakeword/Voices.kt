@@ -39,12 +39,25 @@ object Voices {
     fun apply(context: Context, tts: TextToSpeech?, agent: String) {
         if (tts == null) return
         val prefs = Brain.prefs(context)
-        val wanted = prefs.getString("voice_$agent", null) ?: prefs.getString("voice_$MAIN", null)
+        val own = prefs.getString("voice_$agent", null)
+        val wanted = own ?: prefs.getString("voice_$MAIN", null)
         val voices = list(tts)
         // Default: a British voice usually heard as male on Google's speech engine
-        val voice = voices.firstOrNull { it.name == wanted }
+        var voice = voices.firstOrNull { it.name == wanted }
             ?: listOf("en-gb-x-rjs-local", "en-gb-x-gbd-local", "en-gb-x-gbb-local")
                 .firstNotNullOfOrNull { name -> voices.firstOrNull { it.name == name } }
+        val index = style.keys.indexOf(agent)
+        if (own == null && index > 0) {
+            // Take turns between accents so neighbouring agents sound different
+            val others = voices
+                .filter { !it.isNetworkConnectionRequired && it.locale.language == "en" }
+                .filter { it.name != voice?.name }
+                .groupBy { it.locale.country }.values
+                .flatMap { group -> group.mapIndexed { place, item -> place to item } }
+                .sortedBy { it.first }
+                .map { it.second }
+            if (others.isNotEmpty()) voice = others[(index - 1) % others.size]
+        }
         runCatching {
             if (voice != null) tts.voice = voice else tts.language = Locale.UK
             tts.setPitch(pitch(context, agent))

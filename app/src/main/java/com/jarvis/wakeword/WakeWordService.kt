@@ -213,13 +213,38 @@ class WakeWordService : Service() {
         try {
             detector?.start {
                 main.post {
-                    if (!destroyed) startTalking()
+                    if (!destroyed) onWakeWord()
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Wake-word listener failed", e)
             sendStatus(STATE_ERROR, "Wake-word listener unavailable")
         }
+    }
+
+    /** With voice lock on, only the enrolled voice can wake JARVIS. */
+    private fun onWakeWord() {
+        if (!SpeakerId.enabled(this)) {
+            startTalking()
+            return
+        }
+        val audio = detector?.recentAudio(2.0f) ?: return
+        Thread {
+            val score = runCatching { SpeakerId.score(this, audio) }
+            main.post {
+                if (destroyed) return@post
+                val value = score.getOrNull()
+                when {
+                    // A broken model must not leave JARVIS deaf
+                    value == null -> startTalking()
+                    value >= SpeakerId.threshold(this) -> startTalking()
+                    !talking -> sendStatus(
+                        STATE_STANDBY,
+                        "Voice not recognised (${"%.2f".format(value)})"
+                    )
+                }
+            }
+        }.start()
     }
 
     private fun startTalking() {

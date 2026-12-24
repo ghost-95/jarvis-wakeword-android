@@ -124,6 +124,19 @@ object Agents {
         }
     }
 
+    private val topics = listOf(
+        "LINGUA" to "\\b(translate|how do you say|in hindi|in english)\\b",
+        "COACH" to "\\b(reply to|what should i say|draft a (message|reply))\\b",
+        "CODER" to "\\b(code|coding|python|kotlin|javascript|debug|script)\\b",
+        "TUTOR" to "\\b(teach me|explain|help me learn|how does)\\b",
+        "PLANNER" to "\\b(plan|roadmap|strategy|study schedule)\\b"
+    )
+
+    /** Picks a specialist from the wording, so no name has to be spoken. */
+    fun classify(message: String): Agent? = topics
+        .firstOrNull { Regex(it.second, RegexOption.IGNORE_CASE).containsMatchIn(message) }
+        ?.let { byName(it.first) }
+
     /** Real checks only. */
     fun checks(context: Context): List<Pair<String, Boolean>> = listOf(
         "Microphone permission" to (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==

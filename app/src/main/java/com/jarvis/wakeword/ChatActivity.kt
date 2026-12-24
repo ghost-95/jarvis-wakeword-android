@@ -372,6 +372,40 @@ class ChatActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+    private fun showActivity() {
+        val lines = Brain.activity(this)
+        AlertDialog.Builder(this)
+            .setTitle("Activity")
+            .setMessage(if (lines.isEmpty()) "Nothing yet." else lines.joinToString("\n\n"))
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun showVoiceLock() {
+        val on = SpeakerId.enabled(this)
+        val strict = SpeakerId.threshold(this) > 0.5f
+        val options = mutableListOf("Record my voice")
+        if (on) {
+            options.add(if (strict) "Make it less strict" else "Make it stricter")
+            options.add("Turn voice lock off")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Voice lock: " + if (on) "ON" else "OFF")
+            .setItems(options.toTypedArray()) { _, choice ->
+                when (options[choice]) {
+                    "Record my voice" -> {
+                        // Free the microphone while recording
+                        sendVoiceAction(WakeWordService.ACTION_STOP)
+                        VoiceEnrol.start(this) { startVoice(null) }
+                    }
+                    "Turn voice lock off" -> SpeakerId.save(this, emptyList())
+                    else -> Brain.prefs(this).edit()
+                        .putFloat("voice_threshold", if (strict) 0.45f else 0.55f).apply()
+                }
+            }
+            .show()
+    }
+
     private fun showVoices() {
         val voices = Voices.list(tts)
         val who = listOf(Voices.MAIN) + Agents.all.map { it.name }
@@ -422,6 +456,15 @@ class ChatActivity : Activity() {
 
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
+        box.addView(TextView(this).apply {
+            text = "${voices.size} English and Hindi voices installed"
+        })
+        box.addView(Button(this).apply {
+            text = "Get more voices"
+            setOnClickListener {
+                runCatching { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+            }
+        })
         box.addView(Button(this).apply {
             text = "Save and test"
             setOnClickListener {
@@ -528,6 +571,8 @@ class ChatActivity : Activity() {
         item("⬡", "Agents", "Abilities and system check") { showAgents() }
         section("Personalization")
         item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
+        item("◉", "Voice lock", "Answer only to my voice") { showVoiceLock() }
+        item("≡", "Activity", "Which agent and model answered") { showActivity() }
         item("Aa", "Appearance", "Fonts and text size") { showAppearance() }
         item("⚙", "Settings", "AI keys, model and app options") { showSettings() }
 
@@ -998,13 +1043,15 @@ class ChatActivity : Activity() {
         }
         val gemini = field("Gemini API key", prefs.getString("gemini", ""), true)
         val tavily = field("Tavily API key", prefs.getString("tavily", ""), true)
-        val model = field("Model", prefs.getString("model", "gemini-3.5-flash-lite"), false)
+        val model = field("Fast model", prefs.getString("model", "gemini-3.5-flash-lite"), false)
+        val smart = field("Strong model", prefs.getString("smart_model", "gemini-3.8-flash"), false)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(14), dp(18), dp(8))
             addView(gemini)
             addView(tavily)
             addView(model)
+            addView(smart)
             addView(Button(this@ChatActivity).apply {
                 text = "Import memories"
                 setOnClickListener {
@@ -1053,6 +1100,7 @@ class ChatActivity : Activity() {
                     .putString("gemini", gemini.text.toString().trim())
                     .putString("tavily", tavily.text.toString().trim())
                     .putString("model", model.text.toString().trim())
+                    .putString("smart_model", smart.text.toString().trim())
                     .apply()
             }
             .setNegativeButton("Cancel", null)

@@ -192,6 +192,11 @@ class OpenWakeWord private constructor(
         processingThread?.start()
     }
 
+    /** The most recent microphone audio, used to check who spoke. */
+    fun recentAudio(seconds: Float): FloatArray =
+        if (::rawBuffer.isInitialized) getLastNSamples((SAMPLE_RATE * seconds).toInt())
+        else FloatArray(0)
+
     /** Stop listening. Can be restarted with [start]. */
     fun stop() {
         isRunning = false

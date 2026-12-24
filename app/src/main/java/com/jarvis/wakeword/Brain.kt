@@ -273,8 +273,12 @@ Follow the preferences in the saved memories."""
                         val canSearch = !prefs(context).getString("tavily", "").isNullOrBlank()
                         var query = message.takeIf { canSearch && needsWeb(it) }
                         var direct = ""
+                        val expert = Agents.classify(message)
                         if (query == null) {
-                            direct = gemini(context, message, canSearch = canSearch)
+                            if (expert != null) use(expert.name)
+                            direct = gemini(
+                                context, (expert?.prompt ?: "") + message, canSearch = canSearch
+                            )
                             if (direct.trim().startsWith("SEARCH:")) {
                                 query = direct.substringAfter("SEARCH:").trim()
                             }
@@ -337,6 +341,17 @@ Follow the preferences in the saved memories."""
             }
         }
     }
+
+    private fun record(context: Context, model: String, millis: Long, worked: Boolean) {
+        val time = SimpleDateFormat("d MMM HH:mm", Locale.US).format(Date())
+        val line = "$time  ${agent.name}  ·  $model  ·  ${"%.1f".format(millis / 1000.0)}s  " +
+            if (worked) "✓" else "✕ failed"
+        val lines = (listOf(line) + activity(context)).take(30)
+        prefs(context).edit().putString("activity", lines.joinToString("\n")).apply()
+    }
+
+    fun activity(context: Context): List<String> =
+        prefs(context).getString("activity", "").orEmpty().split("\n").filter { it.isNotBlank() }
 
     private fun canOpen(context: Context) = ChatActivity.visible ||
         PlayerActivity.current != null || android.provider.Settings.canDrawOverlays(context)
@@ -474,7 +489,11 @@ Follow the preferences in the saved memories."""
     ): String {
         val key = prefs(context).getString("gemini", "") ?: ""
         if (key.isBlank()) return "Please add your Gemini API key in Settings."
-        val model = prefs(context).getString("model", "gemini-3.5-flash-lite")
+        val fast = prefs(context).getString("model", "gemini-3.5-flash-lite")
+            .orEmpty().ifBlank { "gemini-3.5-flash-lite" }
+        val smart = prefs(context).getString("smart_model", "gemini-3.8-flash").orEmpty()
+        val hard = file != null || agent.name in listOf("CODER", "PLANNER") || prompt.length > 600
+        var model = if (hard && smart.isNotBlank()) smart else fast
 
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.US).format(Date())
         val saved = Memory.get(context).relevant(prompt).joinToString("\n") { "- $it" }
@@ -505,11 +524,26 @@ Follow the preferences in the saved memories."""
             .put("system_instruction", JSONObject().put("parts", part(system)))
             .put("contents", contents)
 
-        val reply = post(
-            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-            body,
-            "x-goog-api-key" to key
-        )
+        fun ask(name: String): JSONObject {
+            val started = System.currentTimeMillis()
+            var worked = false
+            try {
+                return post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/$name:generateContent",
+                    body,
+                    "x-goog-api-key" to key
+                ).also { worked = true }
+            } finally {
+                record(context, name, System.currentTimeMillis() - started, worked)
+            }
+        }
+        val reply = try {
+            ask(model)
+        } catch (e: Exception) {
+            if (model == fast) throw e
+            model = fast
+            ask(model)
+        }
         val parts = reply.getJSONArray("candidates").getJSONObject(0)
             .getJSONObject("content").getJSONArray("parts")
         return (0 until parts.length())
