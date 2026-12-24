@@ -97,7 +97,7 @@ class ChatActivity : Activity() {
     private var photoUri: Uri? = null
     private lateinit var reactor: OrbView
     private lateinit var greeting: TextView
-    private lateinit var menuButton: TextView
+    private lateinit var menuButton: View
     private lateinit var titleView: TextView
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -117,6 +117,32 @@ class ChatActivity : Activity() {
         minHeight = dp(46)
         setPadding(dp(12), 0, dp(12), 0)
         setOnClickListener { action() }
+    }
+
+    private fun iconButton(icon: Int, color: String, action: () -> Unit) =
+        android.widget.ImageView(this).apply {
+            setImageResource(icon)
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Color.argb(90, 90, 220, 255)),
+                shape(color), null
+            )
+            minimumWidth = dp(48)
+            minimumHeight = dp(48)
+            setOnClickListener { action() }
+        }
+
+    private fun fontFor(name: String): android.graphics.Typeface {
+        val id = when (name) {
+            "rajdhani_light" -> R.font.rajdhani_light
+            "rajdhani_medium" -> R.font.rajdhani_medium
+            "orbitron" -> R.font.orbitron
+            "chakra" -> R.font.chakrapetch_light
+            "techmono" -> R.font.sharetechmono_regular
+            "exo" -> R.font.exo2
+            else -> return android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)
+        }
+        return resources.getFont(id)
     }
 
     private fun spaced(width: Int = -2) =
@@ -174,7 +200,7 @@ class ChatActivity : Activity() {
         private fun currentFont(): android.graphics.Typeface {
         val prefs = Brain.prefs(this)
         val name = prefs.getString("jarvis_font", "sans-serif-condensed") ?: "sans-serif-condensed"
-        return android.graphics.Typeface.create(name, android.graphics.Typeface.NORMAL)
+        return fontFor(name)
     }
 
     private fun currentFontSize(): Float =
@@ -183,7 +209,13 @@ class ChatActivity : Activity() {
     private fun showAppearance() {
         val prefs = Brain.prefs(this)
         val names = arrayOf(
-            "Rajdhani-inspired (Condensed)",
+            "Rajdhani Light (HUD)",
+            "Rajdhani Medium",
+            "Orbitron",
+            "Chakra Petch",
+            "Share Tech Mono",
+            "Exo 2",
+            "Condensed",
             "Clean Sans-serif",
             "Modern Light",
             "Serif",
@@ -191,6 +223,12 @@ class ChatActivity : Activity() {
             "Casual"
         )
         val values = arrayOf(
+            "rajdhani_light",
+            "rajdhani_medium",
+            "orbitron",
+            "chakra",
+            "techmono",
+            "exo",
             "sans-serif-condensed",
             "sans-serif",
             "sans-serif-light",
@@ -236,10 +274,7 @@ class ChatActivity : Activity() {
                     id: Long
                 ) {
                     chosenFont = position
-                    preview.typeface = android.graphics.Typeface.create(
-                        values[position],
-                        android.graphics.Typeface.NORMAL
-                    )
+                    preview.typeface = fontFor(values[position])
                 }
 
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
@@ -290,10 +325,7 @@ class ChatActivity : Activity() {
                 input.typeface = currentFont()
                 greeting.textSize = currentFontSize() + 2
                 greeting.typeface = currentFont()
-                titleView.typeface = android.graphics.Typeface.create(
-                    values[chosenFont],
-                    android.graphics.Typeface.BOLD
-                )
+                titleView.typeface = fontFor(values[chosenFont])
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -476,7 +508,7 @@ class ChatActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        menuButton = button("☰", "#102A3B") { showMenu() }
+        menuButton = iconButton(R.drawable.ic_menu, "#102A3B") { showMenu() }
         titleView = TextView(this).apply {
             text = "J.A.R.V.I.S."
             textSize = 23f
@@ -485,14 +517,17 @@ class ChatActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#BCEBFF"))
         }
-        val settingsButton = button("⚙", "#102A3B") { showSettings() }
+        val settingsButton = iconButton(R.drawable.ic_settings, "#102A3B") { showSettings() }
         header.addView(menuButton, LinearLayout.LayoutParams(dp(52), dp(48)))
         header.addView(titleView, LinearLayout.LayoutParams(0, dp(52), 1f))
         header.addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(48)))
         root.addView(header)
 
         reactor = OrbView(this)
-        reactor.setOnClickListener { showRadial() }
+        reactor.setOnClickListener {
+            // While JARVIS is talking, a tap stops the speech
+            if (tts?.isSpeaking == true) tts?.stop() else showRadial()
+        }
         reactor.setOnLongClickListener {
             showAgents()
             true
@@ -561,13 +596,13 @@ class ChatActivity : Activity() {
         val bar = LinearLayout(this).apply {
             gravity = Gravity.BOTTOM
             isBaselineAligned = false
-            addView(button("＋", "#102A3B") { chooseAttachment() }, spaced())
+            addView(iconButton(R.drawable.ic_add, "#102A3B") { chooseAttachment() }, spaced())
             addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(button("🎤", "#102A3B") {
+            addView(iconButton(R.drawable.ic_mic, "#102A3B") {
                 pendingVoiceUi = true
                 startVoice(WakeWordService.ACTION_TALK)
             }, spaced())
-            addView(button("➤", "#075A91") {
+            addView(iconButton(R.drawable.ic_send, "#075A91") {
                 val typed = input.text.toString().trim()
                 val file = attachment
                 if (typed.isNotEmpty() || file != null) {
@@ -729,7 +764,7 @@ class ChatActivity : Activity() {
                     sendVoiceAction(WakeWordService.ACTION_INTERRUPT)
                 },
                 onEnd = {
-                    sendVoiceAction(WakeWordService.ACTION_STOP)
+                    sendVoiceAction(WakeWordService.ACTION_STANDBY)
                     showChatMode()
                 }
             )
@@ -738,6 +773,7 @@ class ChatActivity : Activity() {
         if (!voiceUiVisible) {
             voiceUiVisible = true
             setContentView(voiceModeView)
+            fadeIn(voiceModeView)
         }
     }
 
@@ -745,6 +781,12 @@ class ChatActivity : Activity() {
         if (!::chatRoot.isInitialized || isFinishing || isDestroyed) return
         voiceUiVisible = false
         setContentView(chatRoot)
+        fadeIn(chatRoot)
+    }
+
+    private fun fadeIn(view: View) {
+        view.alpha = 0f
+        view.animate().alpha(1f).setDuration(220).start()
     }
 
     private fun sendVoiceAction(action: String) {
@@ -855,6 +897,12 @@ class ChatActivity : Activity() {
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*")
                     startActivityForResult(pick, 2)
+                }
+            })
+            addView(Button(this@ChatActivity).apply {
+                text = "Keep listening when app is closed"
+                setOnClickListener {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
             })
             addView(Button(this@ChatActivity).apply {

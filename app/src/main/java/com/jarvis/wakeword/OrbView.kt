@@ -28,6 +28,7 @@ class OrbView(context: Context) : View(context), Choreographer.FrameCallback {
     private var level = 0f
     private var smooth = 0f
     private var time = 0f
+    private var eased = 0.06f
     private var lastFrame = 0L
     private var running = false
 
@@ -58,7 +59,8 @@ class OrbView(context: Context) : View(context), Choreographer.FrameCallback {
     fun setMode(newState: String, newLevel: Float = 0f) {
         state = newState
         level = newLevel.coerceIn(0f, 1f)
-        if (moving) start() else stop()
+        // Keeps drawing after speech ends until the shape settles
+        start()
         invalidate()
     }
 
@@ -79,7 +81,13 @@ class OrbView(context: Context) : View(context), Choreographer.FrameCallback {
         val step = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1e9f).coerceAtMost(0.05f)
         lastFrame = now
         time += step * if (state == WakeWordService.STATE_THINKING) 2.2f else 1f
-        smooth += (level - smooth) * 0.2f
+        smooth += (level - smooth) * 0.12f
+        eased += (targetWave() - eased) * 0.07f
+        if (!moving && kotlin.math.abs(eased - targetWave()) < 0.003f) {
+            invalidate()
+            stop()
+            return
+        }
         invalidate()
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -105,16 +113,18 @@ class OrbView(context: Context) : View(context), Choreographer.FrameCallback {
         )
     }
 
+    private fun targetWave() = when (state) {
+        WakeWordService.STATE_LISTENING -> 0.08f + smooth * 0.22f
+        WakeWordService.STATE_THINKING -> 0.20f
+        WakeWordService.STATE_SPEAKING -> 0.14f + 0.05f * sin(time * 5f)
+        else -> 0.06f
+    }
+
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val size = minOf(width, height).toFloat()
-        val wave = when (state) {
-            WakeWordService.STATE_LISTENING -> 0.08f + smooth * 0.22f
-            WakeWordService.STATE_THINKING -> 0.20f
-            WakeWordService.STATE_SPEAKING -> 0.14f + 0.08f * sin(time * 9f)
-            else -> 0.06f
-        }
+        val wave = eased
         val radius = size * 0.34f
         canvas.drawCircle(cx, cy, size / 2f, glow)
 

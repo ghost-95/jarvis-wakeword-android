@@ -60,6 +60,18 @@ class PlayerActivity : Activity() {
         }
         val height = (resources.displayMetrics.widthPixels - dp(24)) * 9 / 16
         root.addView(web, LinearLayout.LayoutParams(-1, maxOf(height, dp(200))))
+        val controls = LinearLayout(this)
+        fun control(label: String, action: () -> Unit) = controls.addView(TextView(this).apply {
+            text = label
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(17, 29, 43))
+            setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(dp(3), dp(8), dp(3), 0) })
+        control("▶  Play") { play() }
+        control("❚❚  Pause") { pause() }
+        root.addView(controls)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(TextView(this).apply {
@@ -99,21 +111,17 @@ class PlayerActivity : Activity() {
     private fun load(id: String) {
         // YouTube requires the app to identify itself through the page origin
         val origin = "https://$packageName"
-        val page = "<html><body style='margin:0;background:#000'>" +
-            "<iframe id='p' width='100%' height='100%' frameborder='0' " +
-            "referrerpolicy='strict-origin-when-cross-origin' " +
-            "allow='autoplay; encrypted-media' " +
-            "src='https://www.youtube.com/embed/$id?autoplay=1&playsinline=1" +
-            "&enablejsapi=1&origin=$origin'></iframe></body></html>"
+        val page = "<html><body style='margin:0;background:#000'><div id='p'></div>" +
+            "<script src='https://www.youtube.com/iframe_api'></script><script>" +
+            "var player;function onYouTubeIframeAPIReady(){player=new YT.Player('p'," +
+            "{width:'100%',height:'100%',videoId:'$id'," +
+            "playerVars:{autoplay:1,playsinline:1,origin:'$origin'}," +
+            "events:{onReady:function(e){e.target.playVideo()}}})}</script></body></html>"
         web.loadDataWithBaseURL(origin, page, "text/html", "utf-8", null)
     }
 
     private fun command(name: String) = runOnUiThread {
-        web.evaluateJavascript(
-            "document.getElementById('p').contentWindow.postMessage(" +
-                "JSON.stringify({event:'command',func:'$name',args:[]}),'*')",
-            null
-        )
+        web.evaluateJavascript("if(window.player&&player.$name)player.$name()", null)
     }
 
     fun pause() = command("pauseVideo")

@@ -105,6 +105,7 @@ class VoiceModeView(
             LinearLayout.LayoutParams(-1, dp(32))
         )
 
+        sphere.setOnClickListener { onInterrupt() }
         content.addView(
             sphere,
             LinearLayout.LayoutParams(-1, 0, 1.45f).apply {
@@ -141,7 +142,7 @@ class VoiceModeView(
         )
 
         val hint = TextView(context).apply {
-            text = "Speak naturally. You can interrupt me at any time."
+            text = "Tap the orb to interrupt me."
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(muted)

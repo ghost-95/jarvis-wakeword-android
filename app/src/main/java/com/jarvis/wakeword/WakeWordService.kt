@@ -26,6 +26,7 @@ class WakeWordService : Service() {
         const val ACTION_TALK = "com.jarvis.TALK"
         const val ACTION_INTERRUPT = "com.jarvis.INTERRUPT"
         const val ACTION_STOP = "com.jarvis.STOP"
+        const val ACTION_STANDBY = "com.jarvis.STANDBY"
 
         const val ACTION_STATUS = "com.jarvis.VOICE_STATUS"
         const val EXTRA_STATE = "state"
@@ -112,6 +113,9 @@ class WakeWordService : Service() {
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentIntent(open)
                 .setOngoing(true)
+                .addAction(control("Talk / Interrupt", ACTION_TALK, 1))
+                .addAction(control("Quiet", ACTION_STANDBY, 2))
+                .addAction(control("Turn off", ACTION_STOP, 3))
                 .build()
 
             if (Build.VERSION.SDK_INT >= 30) {
@@ -134,6 +138,15 @@ class WakeWordService : Service() {
 
             when (intent?.action) {
                 ACTION_STOP -> stopVoiceSession()
+                ACTION_STANDBY -> {
+                    turn++
+                    recognizer?.cancel()
+                    recognizer?.destroy()
+                    recognizer = null
+                    tts?.stop()
+                    detector?.stop()
+                    waitForWakeWord()
+                }
                 ACTION_INTERRUPT -> interruptAndListen()
                 ACTION_TALK -> {
                     if (talking) interruptAndListen() else startTalking()
@@ -150,8 +163,17 @@ class WakeWordService : Service() {
             stopSelf()
         }
 
-        return START_NOT_STICKY
+        // Ask Android to bring the listener back if it is closed for memory
+        return START_STICKY
     }
+
+    private fun control(title: String, action: String, code: Int) = Notification.Action.Builder(
+        null as android.graphics.drawable.Icon?, title,
+        PendingIntent.getService(
+            this, code, Intent(this, WakeWordService::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    ).build()
 
     private fun sendStatus(
         state: String,
@@ -275,7 +297,11 @@ class WakeWordService : Service() {
         val result = tts?.speak(
             text.take(3000),
             TextToSpeech.QUEUE_FLUSH,
-            Brain.speechParams(this),
+            // Slightly quieter, so "Hey JARVIS" can be heard over the answer
+            Brain.speechParams(this).apply {
+                val key = TextToSpeech.Engine.KEY_PARAM_VOLUME
+                putFloat(key, minOf(getFloat(key, 1f), 0.65f))
+            },
             id
         )
 
