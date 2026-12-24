@@ -57,6 +57,7 @@ class ChatActivity : Activity() {
             if (state == WakeWordService.STATE_LISTENING ||
                 state == WakeWordService.STATE_THINKING ||
                 state == WakeWordService.STATE_SPEAKING) {
+                agentHub?.dismiss()
                 showVoiceMode()
             }
 
@@ -93,7 +94,7 @@ class ChatActivity : Activity() {
     private var attachment: Attachment? = null
     private var tts: TextToSpeech? = null
     private var photoUri: Uri? = null
-    private lateinit var reactor: ReactorView
+    private lateinit var reactor: OrbView
     private lateinit var greeting: TextView
     private lateinit var menuButton: TextView
     private lateinit var titleView: TextView
@@ -380,6 +381,7 @@ class ChatActivity : Activity() {
         item("◈", "Memory", "What JARVIS remembers") { send("Show my saved memories.", null) }
         item("⌕", "Research", "Search and verify information") { send("Open research mode.", null) }
         item("▣", "Phone tools", "Available Android actions") { send("Show available phone tools.", null) }
+        item("⬡", "Agents", "Abilities and system check") { showAgents() }
         section("Personalization")
         item("Aa", "Appearance", "Fonts and text size") { showAppearance() }
         item("⚙", "Settings", "AI keys, model and app options") { showSettings() }
@@ -413,80 +415,11 @@ class ChatActivity : Activity() {
         }, 700)
     }
 
-    private inner class ReactorView(context: Context) : View(context) {
-        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        private var angle = 0f
-        private var active = false
-        private var animator: android.animation.ValueAnimator? = null
-        private var mode = "idle"
+    private var agentHub: AgentHub? = null
 
-        init {
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        }
-
-        fun setMode(state: String) {
-            mode = state
-            val shouldAnimate = state == WakeWordService.STATE_LISTENING ||
-                state == WakeWordService.STATE_THINKING ||
-                state == WakeWordService.STATE_SPEAKING
-            if (shouldAnimate && !active) {
-                active = true
-                animator = android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
-                    duration = if (state == WakeWordService.STATE_THINKING) 2200L else 4200L
-                    repeatCount = android.animation.ValueAnimator.INFINITE
-                    addUpdateListener {
-                        angle = it.animatedValue as Float
-                        invalidate()
-                    }
-                    start()
-                }
-            } else if (!shouldAnimate && active) {
-                active = false
-                animator?.cancel()
-                animator = null
-                angle = 0f
-                invalidate()
-            }
-            invalidate()
-        }
-
-        override fun onDraw(canvas: android.graphics.Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val cy = height / 2f
-            val radius = minOf(width, height) * 0.29f
-            paint.style = android.graphics.Paint.Style.STROKE
-            paint.strokeWidth = dp(2).toFloat()
-            paint.color = Color.parseColor("#0879A8")
-            canvas.drawCircle(cx, cy, radius * 1.22f, paint)
-            paint.color = Color.parseColor("#13BCEB")
-            paint.strokeWidth = dp(3).toFloat()
-            canvas.save()
-            canvas.rotate(angle, cx, cy)
-            val rect = android.graphics.RectF(cx-radius, cy-radius, cx+radius, cy+radius)
-            canvas.drawArc(rect, 20f, 95f, false, paint)
-            canvas.drawArc(rect, 200f, 75f, false, paint)
-            canvas.rotate(90f, cx, cy)
-            paint.strokeWidth = dp(5).toFloat()
-            canvas.drawArc(rect, 35f, 55f, false, paint)
-            canvas.drawArc(rect, 215f, 55f, false, paint)
-            canvas.restore()
-
-            paint.style = android.graphics.Paint.Style.FILL
-            paint.color = Color.parseColor("#12BDEB")
-            paint.setShadowLayer(dp(18).toFloat(), 0f, 0f, Color.CYAN)
-            canvas.drawCircle(cx, cy, radius * 0.25f, paint)
-            paint.clearShadowLayer()
-            paint.color = Color.WHITE
-            canvas.drawCircle(cx, cy, radius * 0.11f, paint)
-        }
-
-        override fun onDetachedFromWindow() {
-            animator?.cancel()
-            animator = null
-            active = false
-            super.onDetachedFromWindow()
-        }
+    private fun showAgents() {
+        if (agentHub?.isShowing == true) return
+        agentHub = AgentHub(this) { send(it, null) }.also { it.show() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -528,8 +461,9 @@ class ChatActivity : Activity() {
         header.addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(48)))
         root.addView(header)
 
-        reactor = ReactorView(this)
-        root.addView(reactor, LinearLayout.LayoutParams(-1, dp(58)).apply {
+        reactor = OrbView(this)
+        reactor.setOnClickListener { showAgents() }
+        root.addView(reactor, LinearLayout.LayoutParams(-1, dp(110)).apply {
             topMargin = dp(4)
         })
 
@@ -928,6 +862,7 @@ class ChatActivity : Activity() {
     }
 
     override fun onDestroy() {
+        agentHub?.dismiss()
         tts?.shutdown()
         super.onDestroy()
     }
