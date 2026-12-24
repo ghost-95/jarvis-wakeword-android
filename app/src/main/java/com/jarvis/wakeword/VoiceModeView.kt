@@ -186,13 +186,22 @@ class VoiceModeView(
         )
     }
 
+    private var lastState = WakeWordService.STATE_STANDBY
+
+    fun showAgent() {
+        sphere.tint = Brain.agent.color
+        update(lastState)
+    }
+
     fun update(state: String, detail: String = "", level: Float = 0f) {
+        lastState = state
+        sphere.tint = Brain.agent.color
         sphere.setMode(state, level)
 
         status.text = when (state) {
             WakeWordService.STATE_LISTENING -> "LISTENING"
-            WakeWordService.STATE_THINKING -> "THINKING"
-            WakeWordService.STATE_SPEAKING -> "SPEAKING"
+            WakeWordService.STATE_THINKING -> "${Brain.agent.name} · THINKING"
+            WakeWordService.STATE_SPEAKING -> "${Brain.agent.name} · SPEAKING"
             WakeWordService.STATE_ERROR -> "ATTENTION REQUIRED"
             WakeWordService.STATE_STOPPED -> "SESSION ENDED"
             else -> "JARVIS READY"

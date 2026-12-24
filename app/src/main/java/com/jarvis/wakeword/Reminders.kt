@@ -142,8 +142,12 @@ object Reminders {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "JARVIS Reminders", NotificationManager.IMPORTANCE_HIGH)
         )
-        val open = PendingIntent.getActivity(
-            context, 0, Intent(context, ChatActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        val call = PendingIntent.getActivity(
+            context, id,
+            Intent(context, CallActivity::class.java)
+                .putExtra(CallActivity.EXTRA_TEXT, due.getString("text"))
+                .putExtra(CallActivity.EXTRA_ID, id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         manager.notify(
             id,
@@ -151,7 +155,9 @@ object Reminders {
                 .setContentTitle("Reminder")
                 .setContentText(due.getString("text"))
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentIntent(open)
+                .setContentIntent(call)
+                .setFullScreenIntent(call, true)
+                .setCategory(Notification.CATEGORY_ALARM)
                 .setAutoCancel(true)
                 .build()
         )

@@ -58,6 +58,7 @@ class ChatActivity : Activity() {
                 state == WakeWordService.STATE_THINKING ||
                 state == WakeWordService.STATE_SPEAKING) {
                 agentHub?.dismiss()
+                radial?.dismiss()
                 showVoiceMode()
             }
 
@@ -417,9 +418,22 @@ class ChatActivity : Activity() {
 
     private var agentHub: AgentHub? = null
 
-    private fun showAgents() {
+    private var radial: RadialMenu? = null
+
+    private fun showAgents(start: String = "CORE") {
         if (agentHub?.isShowing == true) return
-        agentHub = AgentHub(this) { send(it, null) }.also { it.show() }
+        agentHub = AgentHub(this, start) {
+            when (it) {
+                "@camera" -> takePhoto()
+                "@file" -> pickFile()
+                else -> send(it, null)
+            }
+        }.also { dialog -> dialog.show() }
+    }
+
+    private fun showRadial() {
+        if (radial?.isShowing == true) return
+        radial = RadialMenu(this) { showAgents(it) }.also { it.show() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -462,7 +476,11 @@ class ChatActivity : Activity() {
         root.addView(header)
 
         reactor = OrbView(this)
-        reactor.setOnClickListener { showAgents() }
+        reactor.setOnClickListener { showRadial() }
+        reactor.setOnLongClickListener {
+            showAgents()
+            true
+        }
         root.addView(reactor, LinearLayout.LayoutParams(-1, dp(110)).apply {
             topMargin = dp(4)
         })
@@ -669,9 +687,11 @@ class ChatActivity : Activity() {
 
     private fun send(message: String, file: Attachment?) {
         tts?.stop()
+        reactor.setMode(WakeWordService.STATE_THINKING)
         Thread {
             val answer = Brain.reply(applicationContext, message, file)
             runOnUiThread {
+                reactor.setMode(WakeWordService.STATE_STANDBY)
                 if (!isDestroyed) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat")
             }
         }.start()
@@ -761,11 +781,16 @@ class ChatActivity : Activity() {
 
         Brain.onChange = { render() }
         Brain.onChange?.invoke()
+        Brain.onAgent = {
+            reactor.tint = Brain.agent.color
+            if (::voiceModeView.isInitialized && voiceUiVisible) voiceModeView.showAgent()
+        }
     }
 
     override fun onPause() {
         visible = false
         Brain.onChange = null
+        Brain.onAgent = null
 
         try {
             unregisterReceiver(voiceStatusReceiver)
@@ -809,6 +834,10 @@ class ChatActivity : Activity() {
                         .setType("*/*")
                     startActivityForResult(pick, 2)
                 }
+            })
+            addView(Button(this@ChatActivity).apply {
+                text = "Allow full-screen reminder alerts"
+                setOnClickListener { CallActivity.request(this@ChatActivity) }
             })
             addView(Button(this@ChatActivity).apply {
                 text = "Allow opening apps in background"
@@ -863,6 +892,7 @@ class ChatActivity : Activity() {
 
     override fun onDestroy() {
         agentHub?.dismiss()
+        radial?.dismiss()
         tts?.shutdown()
         super.onDestroy()
     }

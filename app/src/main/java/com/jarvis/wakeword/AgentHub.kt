@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.view.Gravity
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -27,7 +28,10 @@ class Agent(
     val role: String,
     val color: Int,
     val command: String,
+    val example: String,
     val figureLabel: String,
+    /** Set for agents answered by Gemini with their own instruction. */
+    val prompt: String = "",
     val figure: (Context) -> String
 )
 
@@ -38,23 +42,74 @@ object Agents {
 
     val all = listOf(
         Agent("CORE", "Diagnostics", Color.rgb(60, 220, 230), "run diagnostics",
+            "Ask anything",
             "Gemini key") { if (saved(it, "gemini")) "SAVED" else "MISSING" },
         Agent("MEMORY", "What I remember", Color.rgb(176, 124, 255), "show my saved memories",
+            "remember that I like tea",
             "saved memories") { Memory.get(it).all().size.toString() },
         Agent("SCOUT", "Web search", Color.rgb(90, 160, 255), "latest news about technology in India",
+            "What should I search for?",
             "Tavily key") { if (saved(it, "tavily")) "SAVED" else "MISSING" },
         Agent("CHRONOS", "Reminders", Color.rgb(255, 190, 70), "show my reminders",
+            "remind me in 10 minutes to drink water",
             "pending reminders") {
             JSONArray(Brain.prefs(it).getString("reminders", "[]")).length().toString()
         },
         Agent("DEVICE", "Phone control", Color.rgb(90, 230, 140), "what is my battery level",
+            "torch on",
             "battery") {
             val battery = it.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             "${battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%"
         },
         Agent("BRIEF", "Daily briefing", Color.rgb(255, 120, 100), "brief me",
-            "history lines") { Brain.log.size.toString() }
+            "brief me",
+            "history lines") { Brain.log.size.toString() },
+        specialist("VISION", "Photo analysis", Color.rgb(255, 110, 190), "@camera",
+            "Take a photo, then ask about it",
+            "Explain what is asked about the image or scene: "),
+        specialist("FILES", "Images, PDFs and text", Color.rgb(200, 210, 90), "@file",
+            "Attach a file, then ask about it",
+            "Work with the user's document as asked: "),
+        specialist("LINGUA", "Translator", Color.rgb(120, 220, 255), "",
+            "Good morning, in Hindi",
+            "Translate as requested, with pronunciation if useful: "),
+        specialist("PLANNER", "Plans and goals", Color.rgb(255, 150, 70), "",
+            "Plan my study week",
+            "Make a short step by step plan with risks for: "),
+        specialist("CODER", "Programming help", Color.rgb(110, 255, 170), "",
+            "A Python script to rename files",
+            "Help with this programming task. Code may be long: "),
+        specialist("TUTOR", "Learning", Color.rgb(255, 215, 110), "",
+            "Teach me fractions",
+            "Teach this simply, then ask one practice question: "),
+        specialist("COACH", "Reply drafting", Color.rgb(255, 140, 140), "",
+            "Reply to: are you free tonight?",
+            "Draft a reply or give communication advice. Never claim it was sent: ")
     )
+
+    private fun specialist(
+        name: String, role: String, color: Int, command: String, example: String, prompt: String
+    ) = Agent(name, role, color, command, example, "Gemini key", prompt) {
+        if (saved(it, "gemini")) "SAVED" else "MISSING"
+    }
+
+    fun byName(name: String) = all.first { it.name == name }
+
+    private const val NAMES =
+        "core|memory|scout|chronos|device|brief|vision|files|lingua|planner|coder|tutor|coach"
+
+    private val addressed = Regex(
+        "^(?:(?:hey |ask )($NAMES)\\b|($NAMES)(?: agent\\b|[,:]))[,:]?\\s*(.+)",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** "Scout, electric cars" or "ask Scout electric cars" gives ("SCOUT", "electric cars"). */
+    fun route(message: String): Pair<String?, String> {
+        val match = addressed.find(message.trim()) ?: return null to message
+        val name = match.groupValues[1].ifEmpty { match.groupValues[2] }.uppercase()
+        val rest = match.groupValues[3]
+        return name to if (name == "SCOUT") "search $rest" else rest
+    }
 
     /** Real checks only. */
     fun checks(context: Context): List<Pair<String, Boolean>> = listOf(
@@ -65,12 +120,17 @@ object Agents {
             .areNotificationsEnabled(),
         "Display over other apps" to Settings.canDrawOverlays(context),
         "Gemini key saved" to saved(context, "gemini"),
-        "Tavily key saved" to saved(context, "tavily")
+        "Tavily key saved" to saved(context, "tavily"),
+        "Full-screen alerts" to CallActivity.allowed(context)
     )
 }
 
 /** Full-screen agent console. */
-class AgentHub(context: Context, private val onRun: (String) -> Unit) :
+class AgentHub(
+    context: Context,
+    start: String = "CORE",
+    private val onRun: (String) -> Unit
+) :
     Dialog(context, android.R.style.Theme_Material_NoActionBar) {
 
     private lateinit var orb: OrbView
@@ -78,8 +138,9 @@ class AgentHub(context: Context, private val onRun: (String) -> Unit) :
     private lateinit var role: TextView
     private lateinit var figure: TextView
     private lateinit var report: LinearLayout
+    private lateinit var ask: EditText
     private val chips = mutableListOf<TextView>()
-    private var selected = Agents.all.first()
+    private var selected = Agents.byName(start)
     private var checkRun = 0
 
     private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
@@ -142,13 +203,36 @@ class AgentHub(context: Context, private val onRun: (String) -> Unit) :
             LinearLayout.LayoutParams(-1, 0, 1f)
         )
 
+        ask = EditText(context).apply {
+            textSize = 15f
+            maxLines = 3
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(120, 149, 172))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = box(Color.rgb(13, 27, 41), Color.rgb(35, 73, 96))
+        }
+        root.addView(ask, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
         val controls = LinearLayout(context)
         fun add(view: TextView) = controls.addView(
             view, LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
         )
         add(button("Run agent") {
-            dismiss()
-            onRun(selected.command)
+            val typed = ask.text.toString().trim()
+            val agent = selected
+            val message = when {
+                agent.command.startsWith("@") -> agent.command
+                typed.isEmpty() -> agent.command
+                agent.name == "SCOUT" -> "search $typed"
+                agent.prompt.isNotEmpty() -> "ask ${agent.name} $typed"
+                else -> typed
+            }
+            if (message.isEmpty()) {
+                ask.error = "Type a request first"
+            } else {
+                dismiss()
+                onRun(message)
+            }
         })
         add(button("System check") { systemCheck() })
         add(button("Close") { dismiss() })
@@ -166,9 +250,13 @@ class AgentHub(context: Context, private val onRun: (String) -> Unit) :
         name.text = agent.name
         name.setTextColor(agent.color)
         role.text = agent.role
+        ask.hint = agent.example
         val value = runCatching { agent.figure(context) }.getOrDefault("UNAVAILABLE")
         figure.text = "$value  ·  ${agent.figureLabel}"
         report.removeAllViews()
+        Brain.lastAnswers[agent.name]?.let {
+            report.addView(label("Last answer\n$it", 13f, Color.rgb(170, 195, 215)))
+        }
         chips.forEachIndexed { index, chip ->
             val on = Agents.all[index] === agent
             chip.background = box(
