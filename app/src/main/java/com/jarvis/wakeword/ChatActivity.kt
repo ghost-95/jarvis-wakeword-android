@@ -419,6 +419,22 @@ class ChatActivity : Activity() {
     private var agentHub: AgentHub? = null
 
     private var radial: RadialMenu? = null
+    private var describeNext = false
+
+    /** Camera or file picker requested by voice. */
+    private fun runAction(source: Intent?) {
+        val action = source?.getStringExtra("action") ?: return
+        source.removeExtra("action")
+        if (action == "@camera") {
+            describeNext = true
+            takePhoto()
+        } else if (action == "@file") pickFile()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        runAction(intent)
+    }
 
     private fun showAgents(start: String = "CORE") {
         if (agentHub?.isShowing == true) return
@@ -569,6 +585,7 @@ class ChatActivity : Activity() {
 
         tts = TextToSpeech(this) { }
         runStartupDiagnostics()
+        if (savedInstanceState == null) runAction(intent)
 
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -642,7 +659,12 @@ class ChatActivity : Activity() {
         Thread {
             val result = runCatching { readFile(uri) }
             runOnUiThread {
-                result.onSuccess { attach(it) }.onFailure {
+                result.onSuccess {
+                    if (describeNext) {
+                        describeNext = false
+                        send("Describe this photo.", it)
+                    } else attach(it)
+                }.onFailure {
                     Toast.makeText(this, it.message, Toast.LENGTH_LONG).show()
                 }
             }
@@ -873,7 +895,10 @@ class ChatActivity : Activity() {
             val photo = photoUri ?: return
             photoUri = null
             if (resultCode == RESULT_OK) attachInBackground(photo)
-            else contentResolver.delete(photo, null, null) // remove the empty entry
+            else {
+                describeNext = false
+                contentResolver.delete(photo, null, null) // remove the empty entry
+            }
             return
         }
         if (requestCode == 3 && resultCode == RESULT_OK && file != null) {

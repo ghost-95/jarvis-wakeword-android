@@ -51,6 +51,12 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTop" />
 
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout"
+            android:launchMode="singleTop" />
+
         <service
             android:name=".WakeWordService"
             android:exported="false"

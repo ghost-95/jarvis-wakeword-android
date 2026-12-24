@@ -203,6 +203,7 @@ class WakeWordService : Service() {
         misses = 0
         turn++
 
+        PlayerActivity.current?.pause()
         detector?.stop()
         recognizer?.cancel()
         recognizer?.destroy()
@@ -512,7 +513,8 @@ class WakeWordService : Service() {
                 say(answer) {
                     interruptible = false
                     detector?.stop()
-                    listen()
+                    // Do not treat music or camera noise as a follow-up question
+                    if (Brain.handsOff) waitForWakeWord() else listen()
                 }
             }
         }.start()

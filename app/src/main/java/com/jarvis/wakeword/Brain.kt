@@ -47,6 +47,10 @@ Follow the preferences in the saved memories."""
         private set
     var onAgent: (() -> Unit)? = null
 
+    /** True when the last request opened music or the camera, so voice should not keep listening. */
+    @Volatile
+    var handsOff = false
+
     /** Latest answer of each agent, for its screen. */
     val lastAnswers = mutableMapOf<String, String>()
 
@@ -131,6 +135,7 @@ Follow the preferences in the saved memories."""
         val (called, message) = if (file == null) Agents.route(said) else null to said
         val specialist = called?.let { Agents.byName(it) }?.takeIf { it.prompt.isNotEmpty() }
         use("CORE")
+        handsOff = false
         var sources = ""
         val plain = message.trim().trimEnd('.', '!', '?').lowercase()
         val expired = System.currentTimeMillis() - pendingSince >= 60000
@@ -151,6 +156,9 @@ Follow the preferences in the saved memories."""
                 RegexOption.IGNORE_CASE
             )
                 .find(message)
+            val playing = Regex(
+                "^(?:please )?(?:play|listen to|watch|bajao)\\s+(.+?)[.!?]?$", RegexOption.IGNORE_CASE
+            ).find(message.trim())
             val verify = Regex("^(?:please )?(?:fact[- ]?check|verify)\\s+(.+)", RegexOption.IGNORE_CASE)
                 .find(message)
             val briefing = plain in listOf("good morning", "daily briefing", "brief me")
@@ -179,6 +187,35 @@ Follow the preferences in the saved memories."""
                 }
                 tooLate && plain in listOf("yes", "yes delete", "haan", "confirm") ->
                     "That request timed out, so nothing was deleted. Please ask me again."
+                Regex("^(?:please )?(?:stop|close|band karo) (?:the )?(?:music|song|video|player)$")
+                    .matches(plain) -> {
+                    use("MUSIC")
+                    PlayerActivity.current?.let { it.runOnUiThread { it.finish() } }
+                    "Player closed."
+                }
+                Regex("^(?:please )?pause(?: the)?(?: music| song| video)?$").matches(plain) &&
+                    PlayerActivity.current != null -> {
+                    use("MUSIC")
+                    PlayerActivity.current?.pause()
+                    handsOff = true
+                    "Paused."
+                }
+                Regex("^(?:please )?resume(?: the)?(?: music| song| video)?$").matches(plain) &&
+                    PlayerActivity.current != null -> {
+                    use("MUSIC")
+                    handsOff = true
+                    PlayerActivity.current?.play()
+                    "Resuming."
+                }
+                Regex("^(?:please )?(?:take (?:a )?(?:photo|picture)|look at this)$")
+                    .matches(plain) -> openInApp(context, "@camera", "VISION", "Opening the camera.")
+                Regex("^(?:please )?(?:open (?:my )?files|attach (?:a )?file|read a file)$")
+                    .matches(plain) -> openInApp(context, "@file", "FILES", "Choose a file.")
+                playing != null -> {
+                    val (reply, links) = playMedia(context, playing.groupValues[1])
+                    sources = links
+                    reply
+                }
                 emergency -> "In India, call 112 for any emergency. Ambulance is 108 in many states."
                 briefing -> brief(context).by("BRIEF")
                 verify != null -> {
@@ -244,6 +281,54 @@ Follow the preferences in the saved memories."""
         while (history.size > 10) history.removeAt(0)
         show("JARVIS: $answer$sources")
         return answer
+    }
+
+    private fun canOpen(context: Context) = ChatActivity.visible ||
+        PlayerActivity.current != null || android.provider.Settings.canDrawOverlays(context)
+
+    private const val NEED_OVERLAY =
+        "Please allow JARVIS to open over other apps: Settings, then background opening."
+
+    private fun openInApp(context: Context, action: String, name: String, reply: String): String {
+        use(name)
+        if (!canOpen(context)) return NEED_OVERLAY
+        handsOff = true
+        context.startActivity(
+            android.content.Intent(context, ChatActivity::class.java)
+                .putExtra("action", action)
+                .addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+        )
+        return reply
+    }
+
+    /** Finds YouTube videos through Tavily and opens them in the JARVIS player. */
+    private fun playMedia(context: Context, query: String): Pair<String, String> {
+        use("MUSIC")
+        val key = prefs(context).getString("tavily", "") ?: ""
+        if (key.isBlank()) return "Please add your Tavily API key in Settings." to ""
+        val body = JSONObject()
+            .put("api_key", key)
+            .put("query", "$query video")
+            .put("include_domains", JSONArray().put("youtube.com"))
+            .put("max_results", 10)
+        val results = post("https://api.tavily.com/search", body, "Accept" to "application/json")
+            .getJSONArray("results")
+        val pattern = Regex("(?:youtube\\.com/(?:watch\\?v=|shorts/)|youtu\\.be/)([A-Za-z0-9_-]{11})")
+        val videos = (0 until results.length()).mapNotNull { index ->
+            val item = results.getJSONObject(index)
+            val id = pattern.find(item.optString("url"))?.groupValues?.get(1) ?: return@mapNotNull null
+            id to item.optString("title").removeSuffix(" - YouTube")
+        }.distinctBy { it.first }.take(6)
+        if (videos.isEmpty()) return "I found no playable video for $query." to ""
+        val links = "\n\nSource: https://youtu.be/${videos[0].first}"
+        if (!canOpen(context)) return NEED_OVERLAY to links
+        handsOff = true
+        context.startActivity(PlayerActivity.intent(context, videos))
+        return "Opening ${videos[0].second}." to links
     }
 
     private fun brief(context: Context): String {

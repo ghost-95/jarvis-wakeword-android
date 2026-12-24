@@ -64,6 +64,9 @@ object Agents {
         Agent("BRIEF", "Daily briefing", Color.rgb(255, 120, 100), "brief me",
             "brief me",
             "history lines") { Brain.log.size.toString() },
+        Agent("MUSIC", "Songs and videos", Color.rgb(255, 90, 90), "",
+            "Song or video name",
+            "Tavily key") { if (saved(it, "tavily")) "SAVED" else "MISSING" },
         specialist("VISION", "Photo analysis", Color.rgb(255, 110, 190), "@camera",
             "Take a photo, then ask about it",
             "Explain what is asked about the image or scene: "),
@@ -96,7 +99,7 @@ object Agents {
     fun byName(name: String) = all.first { it.name == name }
 
     private const val NAMES =
-        "core|memory|scout|chronos|device|brief|vision|files|lingua|planner|coder|tutor|coach"
+        "core|memory|scout|chronos|device|brief|vision|files|lingua|planner|coder|tutor|coach|music|kronos|lingo"
 
     private val addressed = Regex(
         "^(?:(?:hey |ask )($NAMES)\\b|($NAMES)(?: agent\\b|[,:]))[,:]?\\s*(.+)",
@@ -106,9 +109,19 @@ object Agents {
     /** "Scout, electric cars" or "ask Scout electric cars" gives ("SCOUT", "electric cars"). */
     fun route(message: String): Pair<String?, String> {
         val match = addressed.find(message.trim()) ?: return null to message
-        val name = match.groupValues[1].ifEmpty { match.groupValues[2] }.uppercase()
+        val heard = match.groupValues[1].ifEmpty { match.groupValues[2] }.uppercase()
+        // Common speech recognition spellings
+        val name = when (heard) {
+            "KRONOS" -> "CHRONOS"
+            "LINGO" -> "LINGUA"
+            else -> heard
+        }
         val rest = match.groupValues[3]
-        return name to if (name == "SCOUT") "search $rest" else rest
+        return name to when (name) {
+            "SCOUT" -> "search $rest"
+            "MUSIC" -> "play $rest"
+            else -> rest
+        }
     }
 
     /** Real checks only. */
@@ -224,6 +237,7 @@ class AgentHub(
                 agent.command.startsWith("@") -> agent.command
                 typed.isEmpty() -> agent.command
                 agent.name == "SCOUT" -> "search $typed"
+                agent.name == "MUSIC" -> "play $typed"
                 agent.prompt.isNotEmpty() -> "ask ${agent.name} $typed"
                 else -> typed
             }
