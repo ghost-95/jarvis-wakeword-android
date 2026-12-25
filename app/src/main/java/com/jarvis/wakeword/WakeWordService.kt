@@ -634,6 +634,7 @@ class WakeWordService : Service() {
 
         recognizer = null
 
+        note("You said: ${words.take(80)}")
         val question = ++turn
         interruptible = true
 
@@ -650,6 +651,7 @@ class WakeWordService : Service() {
             main.post {
                 if (destroyed || question != turn) return@post
 
+                note("Answered: ${answer.replace('\n', ' ').take(60)}")
                 sendStatus(STATE_SPEAKING, answer)
 
                 say(answer) {

@@ -274,6 +274,13 @@ Follow the preferences in the saved memories."""
                     use("SCOUT")
                     money
                 }
+                file != null && file.mime == "application/pdf" && Regex("\\b(analy[sz]e|summari[sz]e|risks?|explain|highlight)\\b")
+                    .containsMatchIn(plain) -> {
+                    use("FILES")
+                    gemini(context, "$message\nAnswer from the attached document only. Put the page number after " +
+                        "every point, like (p. 4). Give key figures as a short list, then risks. If something is " +
+                        "not in the document, say so.", file)
+                }
                 growth != null -> {
                     use(growth.first)
                     growth.second

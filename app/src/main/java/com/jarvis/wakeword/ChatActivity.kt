@@ -662,6 +662,9 @@ class ChatActivity : Activity() {
         section("Personalization")
         item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
         item("◉", "Voice lock", "Answer only to my voice") { showVoiceLock() }
+        item("⬢", "Knowledge graph", "Companies, people and filings") {
+            startActivity(Intent(this, GraphActivity::class.java))
+        }
         item("✺", "The Vortex", "Autopilot command centre") {
             startActivity(Intent(this, VortexActivity::class.java))
         }

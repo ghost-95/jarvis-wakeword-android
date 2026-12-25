@@ -101,6 +101,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".GraphActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".VortexActivity"
             android:exported="false" />
 
