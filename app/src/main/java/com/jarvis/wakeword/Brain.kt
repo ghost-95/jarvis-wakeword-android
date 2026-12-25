@@ -212,7 +212,7 @@ Follow the preferences in the saved memories."""
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                Tools.handle(context, message) ?: Daily.handle(context, message)
+                Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
@@ -285,6 +285,12 @@ Follow the preferences in the saved memories."""
                     .matches(plain) -> {
                     use("CREATOR")
                     Folder.picture(context, message)
+                }
+                file != null && file.mime.startsWith("image/") &&
+                    Regex("^(please )?(list|sell) (this|the)( product| item)?.*").matches(plain) -> {
+                    use("BUSINESS")
+                    val price = Regex("\\bfor (\\d+)").find(plain)?.groupValues?.get(1)
+                    Shop.add(context, gemini(context, "${Shop.PROMPT}\nSeller said: $message", file), file, price)
                 }
                 // With a file attached, the message is only a question about that file
                 file != null -> gemini(context, message, file)

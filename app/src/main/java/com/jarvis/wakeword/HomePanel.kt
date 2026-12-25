@@ -93,7 +93,7 @@ object HomePanel {
         row(listOf(
             card("☑", "Shopping", "shopping list", false),
             card("✦", "Habits", "my habits", false),
-            card("?", "Help", "help", false)
+            card("▦", "Products", "show catalogue", false)
         ))
 
         for (i in 0 until panel.childCount) {
