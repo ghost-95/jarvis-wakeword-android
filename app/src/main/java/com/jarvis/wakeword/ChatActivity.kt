@@ -158,9 +158,8 @@ class ChatActivity : Activity() {
     /** Once a chat starts, the orb and greeting make room for the messages. */
     private fun updateLayout() {
         if (!::greeting.isInitialized) return
-        val hero = if (space == "HOME") View.VISIBLE else View.GONE
-        reactor.visibility = hero
-        greeting.visibility = hero
+        reactor.visibility = View.GONE
+        greeting.visibility = View.GONE
         voiceStatus.visibility = if (space == "HOME" || !idle) View.VISIBLE else View.GONE
     }
 
