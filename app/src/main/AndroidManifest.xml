@@ -108,6 +108,10 @@
             android:name=".VortexActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".FinanceActivity"
+            android:exported="false" />
+
         <receiver
             android:name=".AutopilotReceiver"
             android:exported="false">

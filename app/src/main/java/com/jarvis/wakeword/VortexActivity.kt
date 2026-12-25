@@ -179,6 +179,8 @@ class VortexActivity : Activity() {
         }))
         page.addView(row(button("SET GOAL") { askGoal() }, button("MISSIONS") {
             startActivity(Intent(this, MissionsActivity::class.java))
+        }, button("FINANCE") {
+            startActivity(Intent(this, FinanceActivity::class.java))
         }, button("RULES") { showRules() }))
         page.addView(text("YOU APPROVE", 15f, Color.rgb(255, 200, 110)))
         queue = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

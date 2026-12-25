@@ -668,6 +668,9 @@ class ChatActivity : Activity() {
         item("✺", "The Vortex", "Autopilot command centre") {
             startActivity(Intent(this, VortexActivity::class.java))
         }
+        item("◈", "Financial Intelligence", "SEC filings, insiders & graph") {
+            startActivity(Intent(this, FinanceActivity::class.java))
+        }
         item("◎", "Autonomous tasks", "Plan, work, review, approve") {
             startActivity(Intent(this, MissionsActivity::class.java))
         }
