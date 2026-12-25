@@ -212,8 +212,14 @@ Follow the preferences in the saved memories."""
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                More.handle(context, message) ?: Growth.handle(context, message)
+                Daily.handle(context, message) ?: More.handle(context, message)
+                    ?: Growth.handle(context, message)
             } else null
+            val custom = if (file == null) Daily.custom(context, message) else null
+            val mail = Regex("^(?:please )?(?:write |draft |send )?(?:an )?e?mail to (\\S+@\\S+?) (?:about|saying) (.+)", RegexOption.IGNORE_CASE)
+                .find(message.trim())
+            val trip = Regex("^(?:please )?plan (?:a |my )?trip to (.+)", RegexOption.IGNORE_CASE)
+                .find(message.trim())
             val routine = if (file == null) More.steps(context, message) else null
             when {
                 growth != null -> {
@@ -231,6 +237,37 @@ Follow the preferences in the saved memories."""
                 Regex("\\bcontent (plan|calendar)\\b").containsMatchIn(plain) -> {
                     use("CREATOR")
                     gemini(context, "$message\nGive a 7 day plan: one post idea and caption hook per day.")
+                }
+                custom != null -> gemini(context, custom)
+                file != null && plain.startsWith("scan") -> {
+                    use("FILES")
+                    val read = gemini(context, "Copy out all the text in this document exactly.", file)
+                    read + "\n\n" + Extras.pdf(context, read)
+                }
+                mail != null -> {
+                    use("CREATOR")
+                    val draft = gemini(
+                        context,
+                        "Draft a short email. First line: the subject only. Then the body. " +
+                            "About: ${mail.groupValues[2]}"
+                    ).trim()
+                    val open = android.content.Intent(android.content.Intent.ACTION_SENDTO,
+                        android.net.Uri.parse("mailto:${mail.groupValues[1]}"))
+                        .putExtra(android.content.Intent.EXTRA_SUBJECT, draft.substringBefore('\n'))
+                        .putExtra(android.content.Intent.EXTRA_TEXT, draft.substringAfter('\n').trim())
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val shown = ChatActivity.visible && runCatching { context.startActivity(open) }.isSuccess
+                    if (shown) handsOff = true
+                    draft + if (shown) "\n\nCheck the draft and press send." else ""
+                }
+                plain == "plan my day" -> {
+                    use("PLANNER")
+                    gemini(context, "Plan my day briefly from these.\n${Daily.tasksAndReminders(context)}")
+                }
+                trip != null -> {
+                    use("PLANNER")
+                    gemini(context, "Plan a short trip to ${trip.groupValues[1]}: days, travel, " +
+                        "packing list and rough budget in rupees. Say that prices need checking.")
                 }
                 // With a file attached, the message is only a question about that file
                 file != null -> gemini(context, message, file)

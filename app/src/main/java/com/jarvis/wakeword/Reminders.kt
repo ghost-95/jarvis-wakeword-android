@@ -143,6 +143,16 @@ object Reminders {
         fire(context, 7002)
     }
 
+    /** Shows one occurrence of a daily reminder. */
+    fun note(context: Context, text: String) {
+        val id = 7200 + (text.hashCode() and 0xfff)
+        val all = load(context)
+        all.removeAll { it.getInt("id") == id }
+        all.add(JSONObject().put("id", id).put("time", System.currentTimeMillis()).put("text", text))
+        store(context, all)
+        fire(context, id)
+    }
+
     fun fire(context: Context, id: Int) {
         val all = load(context)
         val due = all.firstOrNull { it.getInt("id") == id } ?: return
@@ -179,7 +189,11 @@ object Reminders {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.getBooleanExtra("daily", false)) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Daily.scheduleAll(context)
+        val repeat = intent.getStringExtra("repeat")
+        if (repeat != null) {
+            Reminders.note(context, repeat)
+        } else if (intent.getBooleanExtra("daily", false)) {
             if (Brain.prefs(context).contains("daily")) {
                 Reminders.daily(context)
                 Extras.scheduleDaily(context)

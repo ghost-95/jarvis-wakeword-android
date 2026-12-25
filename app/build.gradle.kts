@@ -37,6 +37,7 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("com.github.msnilsen:openwakeword-android:0.1.2")
 }
 
