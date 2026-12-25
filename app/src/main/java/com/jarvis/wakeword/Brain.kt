@@ -212,7 +212,8 @@ Follow the preferences in the saved memories."""
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                Daily.handle(context, message) ?: More.handle(context, message)
+                Tools.handle(context, message) ?: Daily.handle(context, message)
+                    ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
             val custom = if (file == null) Daily.custom(context, message) else null
