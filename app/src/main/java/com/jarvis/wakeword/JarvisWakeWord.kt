@@ -172,6 +172,8 @@ class JarvisWakeWord private constructor(
         if (isRunning) return
         this.listener = listener
         isRunning = true
+        lastRead = System.currentTimeMillis()
+        lastSound = lastRead
 
         processingThread = Thread({
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO)
@@ -187,10 +189,21 @@ class JarvisWakeWord private constructor(
                 Log.e(TAG, "Error in processing thread", e)
             } finally {
                 releaseAudioRecord()
+                // A listener that died must not block the next start
+                if (processingThread === Thread.currentThread()) isRunning = false
             }
         }, "JarvisWakeWord")
         processingThread?.start()
     }
+
+    @Volatile private var lastRead = 0L
+    @Volatile private var lastSound = 0L
+
+    /** False when the listener has stopped working and needs a restart. */
+    fun healthy() = isRunning && System.currentTimeMillis() - lastRead < 6000
+
+    /** True when Android is handing over only silence, usually because another app has the microphone. */
+    fun silenced() = System.currentTimeMillis() - lastSound > 6000
 
     /** The most recent microphone audio, used to check who spoke. */
     fun recentAudio(seconds: Float): FloatArray =
@@ -317,7 +330,10 @@ class JarvisWakeWord private constructor(
 
         while (isRunning) {
             val read = audioRecord?.read(frame, 0, FRAME_SAMPLES) ?: break
+            if (read < 0) break
             if (read != FRAME_SAMPLES) continue
+            lastRead = System.currentTimeMillis()
+            if (frame.any { it.toInt() != 0 }) lastSound = lastRead
 
             addToRawBuffer(frame)
             if (rawTotalWritten < FRAME_SAMPLES + MEL_CONTEXT_SAMPLES) continue

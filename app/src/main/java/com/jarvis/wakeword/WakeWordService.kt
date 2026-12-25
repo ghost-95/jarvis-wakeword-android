@@ -62,6 +62,59 @@ class WakeWordService : Service() {
         main.post { if (!destroyed && interruptible) interruptAndListen() }
     }
     private var useOnDevice = false
+    private var noted = ""
+
+    /** Restarts the wake-word listener if the microphone dropped it. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val current = detector
+            if (current != null && !talking && !destroyed) {
+                if (!current.healthy()) {
+                    note("Microphone listener had stopped. Restarted it.")
+                    current.stop()
+                    listenForWakeWord()
+                } else if (current.silenced()) note("Another app is using the microphone")
+                else if (noted.startsWith("Another app")) note("Microphone is back")
+            }
+            main.postDelayed(this, 5000)
+        }
+    }
+
+    /** Shown in the notification and kept for the "voice log" command. */
+    private fun note(line: String) {
+        if (line == noted) return
+        noted = line
+        val prefs = getSharedPreferences("voice", MODE_PRIVATE)
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        val old = prefs.getString("log", "").orEmpty().lines().filter { it.isNotEmpty() }
+        prefs.edit().putString("log", (old + "$time  $line").takeLast(20).joinToString("\n")).apply()
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(
+                1, Notification.Builder(this, CHANNEL_ID).setContentTitle("J.A.R.V.I.S").setContentText(line)
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true)
+                    .setContentIntent(PendingIntent.getActivity(
+                        this, 0, Intent(this, ChatActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                    ))
+                    .addAction(control("Talk / Interrupt", ACTION_TALK, 1))
+                    .addAction(control("Quiet", ACTION_STANDBY, 2))
+                    .addAction(control("Turn off", ACTION_STOP, 3))
+                    .build()
+            )
+        }
+    }
+
+    private var focus: android.media.AudioFocusRequest? = null
+
+    /** Pauses music and video from other apps while you are talking to JARVIS. */
+    private fun quietOthers(on: Boolean) {
+        val audio = getSystemService(android.media.AudioManager::class.java)
+        focus?.let { audio.abandonAudioFocusRequest(it) }
+        focus = null
+        if (on) {
+            focus = android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .build().also { audio.requestAudioFocus(it) }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -74,6 +127,8 @@ class WakeWordService : Service() {
                     NotificationManager.IMPORTANCE_LOW
                 )
             )
+
+        main.postDelayed(watchdog, 5000)
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -202,6 +257,8 @@ class WakeWordService : Service() {
         talking = false
         interruptible = false
         afterSpeech = null
+        quietOthers(false)
+        note("Waiting for Hey JARVIS")
         sendStatus(STATE_STANDBY, "Say Hey JARVIS to begin")
         listenForWakeWord()
     }
@@ -237,10 +294,10 @@ class WakeWordService : Service() {
                     // A broken model must not leave JARVIS deaf
                     value == null -> startTalking()
                     value >= SpeakerId.threshold(this) -> startTalking()
-                    !talking -> sendStatus(
+                    !talking -> note("Voice lock rejected the voice (%.2f)".format(value)).also { sendStatus(
                         STATE_STANDBY,
                         "Voice not recognised (${"%.2f".format(value)})"
-                    )
+                    ) }
                 }
             }
         }.start()
@@ -255,6 +312,8 @@ class WakeWordService : Service() {
         turn++
         bargeIn.stop()
 
+        note("Heard you")
+        quietOthers(true)
         PlayerActivity.current?.pause()
         detector?.stop()
         recognizer?.cancel()
@@ -281,6 +340,7 @@ class WakeWordService : Service() {
         afterSpeech = null
 
         detector?.stop()
+        quietOthers(true)
 
         try {
             recognizer?.cancel()
@@ -458,6 +518,7 @@ class WakeWordService : Service() {
     }
 
     private fun failed(error: Int) {
+        note("Speech recognition error $error")
         // Offline recogniser missing this language: go back to the normal one
         if (error == 12 || error == 13) useOnDevice = false
         if (
@@ -604,6 +665,7 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         destroyed = true
         turn++
+        quietOthers(false)
 
         main.removeCallbacksAndMessages(null)
 

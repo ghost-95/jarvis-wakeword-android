@@ -113,6 +113,10 @@ Follow the preferences in the saved memories."""
             val array = JSONArray(file.readText())
             List(array.length()) { array.getString(it) }
         }.getOrDefault(emptyList())
+        // Offline mode saved by an earlier version stayed on unnoticed: switch it off once
+        if (!prefs(context).getBoolean("offline_reset", false)) {
+            prefs(context).edit().putBoolean("offline", false).putBoolean("offline_reset", true).apply()
+        }
         log.addAll(stored)
         val saved = stored.map { textOf(it) to agentOf(it) }
         saved.zipWithNext().forEach { (first, second) ->
@@ -162,6 +166,7 @@ Follow the preferences in the saved memories."""
         use("CORE")
         handsOff = false
         var sources = ""
+        var money = ""
         val plain = message.trim().trimEnd('.', '!', '?').lowercase()
         val expired = System.currentTimeMillis() - pendingSince >= 60000
         val tooLate = pendingDelete.isNotEmpty() && expired
@@ -230,6 +235,11 @@ Follow the preferences in the saved memories."""
                     if (Offline.active(context)) "I still cannot reach the internet, so I am answering offline."
                     else "Online mode is on."
                 }
+                file == null && spoken in listOf("voice log", "show voice log") -> {
+                    use("DEVICE")
+                    context.getSharedPreferences("voice", Context.MODE_PRIVATE).getString("log", "")
+                        .orEmpty().ifEmpty { "The voice service has not recorded anything yet." }
+                }
                 file == null && spoken in listOf("background check", "fix background", "run in background") ->
                     background(context)
                 file == null && spoken in listOf("missions", "show missions", "open missions", "autonomous tasks") ->
@@ -248,6 +258,21 @@ Follow the preferences in the saved memories."""
                     val on = !spoken.startsWith("stop") && !spoken.endsWith(" off")
                     Autopilot.set(context, on)
                     "Autopilot is ${if (on) "on" else "off"}."
+                }
+                file == null && research == null && asksOnline(spoken) -> {
+                    prefs(context).edit().putBoolean("offline", false).apply()
+                    Offline.unload()
+                    history.clear()
+                    if (Offline.active(context)) "I cannot reach the internet right now, so I am answering offline."
+                    else "I am online now."
+                }
+                file == null && Regex("^(are you|which mode|what mode).*\\b(online|offline|mode)\\b.*")
+                    .matches(spoken) ->
+                    if (Offline.active(context)) "I am offline right now. Say: online mode on."
+                    else "I am online."
+                file == null && Finance.handle(context, message)?.also { money = it } != null -> {
+                    use("SCOUT")
+                    money
                 }
                 growth != null -> {
                     use(growth.first)
@@ -492,6 +517,13 @@ Follow the preferences in the saved memories."""
         show("JARVIS: $tidy$sources")
         main.post { onRoute?.invoke() }
         return tidy
+    }
+
+    private fun asksOnline(said: String): Boolean {
+        if (Regex("\\boffline mode on\\b|\\bonline mode off\\b|\\bgo offline\\b").containsMatchIn(said)) return false
+        return Regex("^why\\b.*\\boffline\\b|^but why\\b.*\\boffline\\b").containsMatchIn(said) ||
+            Regex("\\b(go online|online mode|work online|switch (to )?online)\\b").containsMatchIn(said) ||
+            said == "online"
     }
 
     /** The chat shows plain text, so remove the model's formatting marks (code is left alone). */
