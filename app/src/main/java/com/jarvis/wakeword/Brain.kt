@@ -292,6 +292,17 @@ Follow the preferences in the saved memories."""
                     val price = Regex("\\bfor (\\d+)").find(plain)?.groupValues?.get(1)
                     Shop.add(context, gemini(context, "${Shop.PROMPT}\nSeller said: $message", file), file, price)
                 }
+                file == null && Regex("^(import|add|load) (the )?offline (model|brain)$").matches(plain) ->
+                    openInApp(context, "@model", "CORE", "Choose the model file you downloaded.")
+                file == null && Regex("^(turn |switch )?offline mode (on|off)$|^(turn |switch )(on|off) offline mode$")
+                    .matches(plain) -> {
+                    val on = Regex("\\bon\\b").containsMatchIn(plain)
+                    prefs(context).edit().putBoolean("offline", on).apply()
+                    if (!on) Offline.unload()
+                    if (on && !Offline.ready(context)) Offline.status(context)
+                    else "Offline mode is ${if (on) "on" else "off"}."
+                }
+                file == null && plain in listOf("offline status", "offline brain") -> Offline.status(context)
                 // With a file attached, the message is only a question about that file
                 file != null -> gemini(context, message, file)
                     .by(if (file.mime.startsWith("image/")) "VISION" else "FILES")
@@ -409,7 +420,8 @@ Follow the preferences in the saved memories."""
                     ?: Reminders.handle(context, message).by("CHRONOS")
                     ?: PhoneTools.handle(context, message).by("DEVICE")
                     ?: run {
-                        val canSearch = !prefs(context).getString("tavily", "").isNullOrBlank()
+                        val canSearch = !Offline.active(context) &&
+                            !prefs(context).getString("tavily", "").isNullOrBlank()
                         var query = message.takeIf { canSearch && needsWeb(it) }
                         var direct = ""
                         val expert = Agents.classify(message)
@@ -634,6 +646,19 @@ Follow the preferences in the saved memories."""
         canSearch: Boolean = false
     ): String {
         val key = prefs(context).getString("gemini", "") ?: ""
+        if (Offline.active(context)) {
+            if (file != null) return "Files and photos need online mode."
+            val facts = Memory.get(context).relevant(prompt).joinToString("\n") { "- $it" }
+            val recent = history.filter { it.third == agent.name }.takeLast(6)
+                .joinToString("\n") { "${it.first}: ${it.second.take(400)}" }
+            return Offline.ask(
+                context,
+                "You are J.A.R.V.I.S., a friendly, concise assistant running offline on the " +
+                    "user's phone. You have no live information; say so when it matters. Never " +
+                    "claim you performed an action.\nSaved memories:\n$facts\nRecent chat:\n$recent",
+                prompt
+            )
+        }
         if (key.isBlank()) return "Please add your Gemini API key in Settings."
         val fast = prefs(context).getString("model", "gemini-3.5-flash-lite")
             .orEmpty().ifBlank { "gemini-3.5-flash-lite" }

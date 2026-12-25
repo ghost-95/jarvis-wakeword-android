@@ -738,7 +738,12 @@ class ChatActivity : Activity() {
             describeNext = true
             takePhoto()
         } else if (action == "@file") pickFile()
-        else if (action == "@folder") {
+        else if (action == "@model") {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            @Suppress("DEPRECATION")
+            startActivityForResult(pick, 6)
+        } else if (action == "@folder") {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 5)
         } else if (action.startsWith("@doc:")) {
@@ -1268,6 +1273,16 @@ class ChatActivity : Activity() {
             else {
                 describeNext = false
                 contentResolver.delete(photo, null, null) // remove the empty entry
+            }
+            return
+        }
+        if (requestCode == 6) {
+            if (resultCode == RESULT_OK && file != null) {
+                Toast.makeText(this, "Importing. Keep JARVIS open for a few minutes.", Toast.LENGTH_LONG).show()
+                Thread {
+                    val message = Offline.install(applicationContext, file)
+                    runOnUiThread { Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show() }
+                }.start()
             }
             return
         }
