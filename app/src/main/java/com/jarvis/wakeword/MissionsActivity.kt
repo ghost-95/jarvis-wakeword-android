@@ -55,6 +55,7 @@ class MissionsActivity : Activity() {
         ))
 
         page.addView(HudDesign.row(
+            this,
             HudDesign.status(this, "MISSION ENGINE"),
             HudDesign.status(this, "LIVE MONITOR", true, HudDesign.BLUE)
         ))
