@@ -44,9 +44,6 @@ object Extras {
             save(context, all.filterIndexed { i, _ -> i != index })
             return "PLANNER" to "Removed: ${all[index]}."
         }
-        match("(?:make|create|save)(?: that| this| it)?(?: as)?(?: a)? pdf")?.let {
-            return "FILES" to pdf(context)
-        }
         match("(?:call|dial) (?!me\\b)(.+)")?.let {
             val who = it.groupValues[1]
             val number = numberFor(context, who)
@@ -142,8 +139,8 @@ object Extras {
         return true
     }
 
-    private fun pdf(context: Context): String {
-        val last = Brain.log.lastOrNull { it.startsWith("JARVIS: ") }
+    fun pdf(context: Context, content: String? = null): String {
+        val last = content ?: Brain.log.lastOrNull { it.startsWith("JARVIS: ") }
             ?.removePrefix("JARVIS: ")?.substringBefore('\u0002')
             ?: return "There is no answer to save yet."
         val document = PdfDocument()

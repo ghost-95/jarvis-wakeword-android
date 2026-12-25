@@ -864,6 +864,8 @@ class ChatActivity : Activity() {
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
         wanted.add(Manifest.permission.READ_CONTACTS)
+        wanted.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
         val missing = wanted.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
