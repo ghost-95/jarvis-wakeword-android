@@ -168,7 +168,7 @@ class VortexView(context: Context) : View(context) {
     }
 }
 
-/** Command centre: the core, live figures, your approval queue and the event timeline. */
+/** JARVIS central command dashboard with live agent orchestration. */
 class VortexActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
@@ -176,8 +176,7 @@ class VortexActivity : Activity() {
     private lateinit var stats: TextView
     private lateinit var queue: LinearLayout
     private lateinit var timeline: TextView
-    private lateinit var power: Button
-    private var shown: String? = null
+    private lateinit var power: TextView
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -186,70 +185,135 @@ class VortexActivity : Activity() {
         }
     }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int) = HudDesign.dp(this, value)
 
-    private fun text(value: String, size: Float, color: Int = Color.rgb(232, 243, 250)) = TextView(this).apply {
-        text = value
-        textSize = size
-        setTextColor(color)
-        setPadding(0, dp(4), 0, dp(4))
-    }
-
-    private fun button(label: String, click: () -> Unit) = Button(this).apply {
-        text = label
-        textSize = 12f
-        setTextColor(Color.rgb(200, 232, 255))
-        background = GradientDrawable().apply {
-            setColor(Color.rgb(13, 27, 41))
-            cornerRadius = dp(12).toFloat()
-            setStroke(dp(1), Color.rgb(45, 110, 160))
-        }
-        setOnClickListener { click(); shown = null; render() }
-    }
-
-    private fun row(vararg views: View) = LinearLayout(this).apply {
-        views.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }) }
+    private fun action(
+        label: String,
+        accent: String = HudDesign.CYAN,
+        click: () -> Unit
+    ): View = HudDesign.action(this, label, accent) {
+        click()
+        render()
     }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.statusBarColor = Color.rgb(3, 7, 16)
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(36), dp(14), dp(36))
-        }
-        page.addView(text("THE VORTEX", 22f, Color.rgb(90, 170, 255)))
-        stats = text("", 12f, Color.rgb(160, 200, 225))
+
+        window.statusBarColor = HudDesign.color(HudDesign.BACKGROUND)
+        window.navigationBarColor = HudDesign.color(HudDesign.BACKGROUND)
+
+        val page = HudDesign.page(this)
+
+        page.addView(HudDesign.heading(
+            this,
+            "THE VORTEX",
+            "CENTRAL INTELLIGENCE & AGENT COMMAND"
+        ))
+
+        page.addView(HudDesign.row(
+            this,
+            HudDesign.status(this, "CORE ONLINE", true, HudDesign.GREEN),
+            HudDesign.status(this, "AGENT NETWORK", true, HudDesign.CYAN)
+        ))
+
+        page.addView(HudDesign.section(this, "Live system telemetry"))
+
+        stats = HudDesign.text(
+            this, "Synchronizing system telemetry…", 12f, HudDesign.MUTED
+        )
+        stats.background = HudDesign.panel(this, "#0D1927", "#28516E", 14)
+        stats.setPadding(dp(14), dp(13), dp(14), dp(13))
         page.addView(stats)
+
+        page.addView(HudDesign.section(this, "Neural agent network"))
+
         core = VortexView(this)
-        page.addView(core, LinearLayout.LayoutParams(-1, dp(360)))
-        power = button("") { Autopilot.set(this, !Autopilot.on(this)) }
-        page.addView(row(power, button("RUN NOW") {
-            startForegroundService(Intent(this, MissionService::class.java).setAction("cycle"))
-        }))
-        page.addView(row(button("SET GOAL") { askGoal() }, button("MISSIONS") {
-            startActivity(Intent(this, MissionsActivity::class.java))
-        }, button("FINANCE") {
-            startActivity(Intent(this, FinanceActivity::class.java))
-        }, button("RULES") { showRules() }))
-        page.addView(text("YOU APPROVE", 15f, Color.rgb(255, 200, 110)))
-        queue = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        page.addView(queue)
-        page.addView(text("TIMELINE", 15f, Color.rgb(90, 170, 255)))
-        timeline = text("", 12f, Color.rgb(140, 175, 200))
-        page.addView(timeline)
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(Color.rgb(3, 7, 16))
-            addView(page)
+        page.addView(core, LinearLayout.LayoutParams(-1, dp(340)))
+
+        page.addView(HudDesign.text(
+            this,
+            "RESEARCH  •  PLANNING  •  CODING\nFINANCE  •  WRITER  •  REVIEW",
+            9f,
+            HudDesign.MUTED,
+            true
+        ).apply {
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(12))
         })
+
+        page.addView(HudDesign.section(this, "Autopilot control"))
+
+        power = HudDesign.action(
+            this, "SYNCHRONIZING AUTOPILOT…", HudDesign.GREEN
+        ) {
+            Autopilot.set(this, !Autopilot.on(this))
+            render()
+        }
+        page.addView(power)
+
+        page.addView(HudDesign.row(
+            this,
+            action("RUN NOW", HudDesign.CYAN) {
+                startForegroundService(
+                    Intent(this, MissionService::class.java).setAction("cycle")
+                )
+            },
+            action("SET GOAL", HudDesign.BLUE) { askGoal() }
+        ))
+
+        page.addView(HudDesign.section(this, "Command shortcuts"))
+
+        page.addView(HudDesign.row(
+            this,
+            action("MISSIONS", HudDesign.CYAN) {
+                startActivity(Intent(this, MissionsActivity::class.java))
+            },
+            action("FINANCE", HudDesign.GREEN) {
+                startActivity(Intent(this, FinanceActivity::class.java))
+            }
+        ))
+
+        page.addView(HudDesign.row(
+            this,
+            action("APPROVED RULES", HudDesign.PURPLE) { showRules() },
+            action("MISSION HISTORY", HudDesign.BLUE) {
+                startActivity(Intent(this, MissionsActivity::class.java))
+            }
+        ))
+
+        page.addView(HudDesign.section(this, "Human approval queue"))
+
+        queue = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        page.addView(queue)
+
+        page.addView(HudDesign.section(this, "System event timeline"))
+
+        timeline = HudDesign.text(
+            this, "Waiting for system events…", 11f, HudDesign.MUTED
+        )
+        timeline.background = HudDesign.panel(this, "#0D1927", "#263E55", 14)
+        timeline.setPadding(dp(14), dp(13), dp(14), dp(13))
+        page.addView(timeline)
+
+        setContentView(HudDesign.scrollPage(this, page))
+
         if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9)
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9
+            )
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        main.post(refresh)
+        main.removeCallbacks(refresh)
+        render()
+        main.postDelayed(refresh, 1500)
     }
 
     override fun onPause() {
@@ -258,55 +322,190 @@ class VortexActivity : Activity() {
     }
 
     private fun askGoal() {
-        val input = EditText(this).apply { setText(Autopilot.goal(this@VortexActivity)) }
-        AlertDialog.Builder(this).setTitle("What should JARVIS work towards?").setView(input)
-            .setPositiveButton("Save") { _, _ -> Autopilot.setGoal(this, input.text.toString().trim()) }
-            .setNegativeButton("Cancel", null).show()
+        val input = EditText(this).apply {
+            setText(Autopilot.goal(this@VortexActivity))
+            setTextColor(HudDesign.color(HudDesign.WHITE))
+            setHintTextColor(HudDesign.color(HudDesign.MUTED))
+            hint = "Enter JARVIS's long-term objective"
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Set Autopilot Goal")
+            .setMessage("What should JARVIS work towards?")
+            .setView(input)
+            .setPositiveButton("SAVE") { _, _ ->
+                val goal = input.text.toString().trim()
+                if (goal.isNotEmpty()) {
+                    Autopilot.setGoal(this, goal)
+                    render()
+                }
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
     }
 
     private fun showRules() {
-        val rules = Autopilot.lessons(this).joinToString("\n\n").ifEmpty { "No approved rules yet." }
-        AlertDialog.Builder(this).setTitle("Approved rules").setMessage(rules)
-            .setPositiveButton("Close", null)
-            .setNegativeButton("Forget all") { _, _ -> Autopilot.forget(this) }.show()
+        val rules = Autopilot.lessons(this)
+            .joinToString("\n\n")
+            .ifEmpty { "No approved rules yet." }
+
+        AlertDialog.Builder(this)
+            .setTitle("JARVIS — Approved Rules")
+            .setMessage(rules)
+            .setPositiveButton("CLOSE", null)
+            .setNegativeButton("FORGET ALL") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("Clear approved rules?")
+                    .setMessage("This will remove all learned Autopilot rules.")
+                    .setNegativeButton("CANCEL", null)
+                    .setPositiveButton("CONFIRM") { _, _ ->
+                        Autopilot.forget(this)
+                        render()
+                    }
+                    .show()
+            }
+            .show()
     }
 
     private fun render() {
         val missions = Missions.all(this)
-        val running = missions.lastOrNull { it.optString("status") in listOf("PLANNING", "RUNNING") }
+
+        val running = missions.lastOrNull {
+            it.optString("status") in listOf("PLANNING", "RUNNING")
+        }
+
         core.active = when {
             running == null -> ""
             running.optString("status") == "PLANNING" -> "PLANNING"
             else -> {
-                val steps = running.getJSONArray("steps")
-                (0 until steps.length()).map { steps.getJSONObject(it) }
-                    .firstOrNull { it.optString("status") == "RUNNING" }?.optString("agent") ?: "REVIEW"
+                val steps = running.optJSONArray("steps")
+                if (steps == null) {
+                    "REVIEW"
+                } else {
+                    (0 until steps.length())
+                        .mapNotNull { steps.optJSONObject(it) }
+                        .firstOrNull {
+                            it.optString("status") == "RUNNING"
+                        }
+                        ?.optString("agent")
+                        ?: "REVIEW"
+                }
             }
         }
-        val done = missions.count { it.optString("status") == "COMPLETED" }
-        val failed = missions.count { it.optString("status") == "FAILED" }
-        stats.text = "CYCLES ${Autopilot.cycles(this)}   DONE $done   FAILED $failed   " +
-            "BATTERY ${Autopilot.battery(this)}%   FREE ${Autopilot.freeGb(this)} GB"
-        power.text = if (Autopilot.on(this)) "■ STOP AUTOPILOT" else "▶ START AUTOPILOT"
+        core.invalidate()
 
-        val waiting = missions.filter { it.optString("status") == "WAITING_FOR_APPROVAL" }
+        val done = missions.count {
+            it.optString("status") == "COMPLETED"
+        }
+        val failed = missions.count {
+            it.optString("status") == "FAILED"
+        }
+        val active = missions.count {
+            it.optString("status") in listOf("PLANNING", "RUNNING")
+        }
+        val waiting = missions.count {
+            it.optString("status") == "WAITING_FOR_APPROVAL"
+        }
+
+        stats.text =
+            "CYCLES     ${Autopilot.cycles(this)}\n" +
+            "ACTIVE     $active       COMPLETED     $done\n" +
+            "FAILED     $failed       APPROVALS     $waiting\n" +
+            "BATTERY    ${Autopilot.battery(this)}%       " +
+            "FREE SPACE    ${Autopilot.freeGb(this)} GB"
+
+        power.text = if (Autopilot.on(this)) {
+            "■  STOP AUTOPILOT"
+        } else {
+            "▶  START AUTOPILOT"
+        }
+
+        val waitingMissions = missions.filter {
+            it.optString("status") == "WAITING_FOR_APPROVAL"
+        }
         val ideas = Autopilot.proposals(this)
         val events = Autopilot.events(this)
-        val now = "$ideas${waiting.size}"
-        timeline.text = events.takeLast(15).reversed().joinToString("\n")
-        if (now == shown) return
-        shown = now
+
+        timeline.text = events.takeLast(15)
+            .reversed()
+            .joinToString("\n")
+            .ifEmpty { "No system events recorded yet." }
+
         queue.removeAllViews()
-        if (ideas.isEmpty() && waiting.isEmpty()) queue.addView(text("Nothing waiting.", 13f, Color.GRAY))
-        if (waiting.isNotEmpty()) queue.addView(button("${waiting.size} mission(s) to approve") {
-            startActivity(Intent(this, MissionsActivity::class.java))
-        })
-        ideas.forEach { idea ->
-            queue.addView(text(idea, 13f))
-            queue.addView(row(
-                button("APPROVE") { Autopilot.decide(this, idea, true) },
-                button("REJECT") { Autopilot.decide(this, idea, false) }
+
+        if (ideas.isEmpty() && waitingMissions.isEmpty()) {
+            val empty = HudDesign.text(
+                this,
+                "●  ALL CLEAR\n\nNo pending approvals. JARVIS is waiting for its next instruction.",
+                12f,
+                HudDesign.MUTED
+            )
+            empty.background = HudDesign.panel(this)
+            empty.setPadding(dp(14), dp(16), dp(14), dp(16))
+            queue.addView(empty)
+        }
+
+        waitingMissions.forEach { mission ->
+            val id = mission.optLong("id")
+            val result = mission.optString("result", "Mission result unavailable.")
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = HudDesign.panel(
+                    this@VortexActivity, "#171D25", HudDesign.AMBER, 14
+                )
+                setPadding(dp(13), dp(12), dp(13), dp(12))
+            }
+
+            card.addView(HudDesign.text(
+                this, "MISSION #$id — APPROVAL REQUIRED",
+                10f, HudDesign.AMBER, true
             ))
+            card.addView(HudDesign.text(
+                this, mission.optString("goal"), 13f, HudDesign.WHITE, true
+            ))
+            card.addView(HudDesign.text(
+                this, result, 11f, HudDesign.MUTED
+            ))
+
+            card.addView(action("REVIEW MISSION", HudDesign.GREEN) {
+                startActivity(Intent(this, MissionsActivity::class.java))
+            })
+
+            queue.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(9)
+            })
+        }
+
+        ideas.forEach { idea ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = HudDesign.panel(
+                    this@VortexActivity, "#101E2E", "#8A7046", 14
+                )
+                setPadding(dp(13), dp(12), dp(13), dp(12))
+            }
+
+            card.addView(HudDesign.text(
+                this, "AUTOPILOT PROPOSAL", 10f, HudDesign.AMBER, true
+            ))
+            card.addView(HudDesign.text(
+                this, idea, 13f, HudDesign.WHITE
+            ))
+
+            card.addView(HudDesign.row(
+                this,
+                action("APPROVE", HudDesign.GREEN) {
+                    Autopilot.decide(this, idea, true)
+                },
+                action("REJECT", HudDesign.RED) {
+                    Autopilot.decide(this, idea, false)
+                }
+            ))
+
+            queue.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(9)
+            })
         }
     }
 }
