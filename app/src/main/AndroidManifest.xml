@@ -100,6 +100,19 @@
             android:name=".MissionsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".VortexActivity"
+            android:exported="false" />
+
+        <receiver
+            android:name=".AutopilotReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".MissionService"
             android:exported="false"

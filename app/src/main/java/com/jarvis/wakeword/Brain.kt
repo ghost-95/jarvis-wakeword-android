@@ -241,6 +241,14 @@ Follow the preferences in the saved memories."""
                     Missions.create(context, goal)
                     "Mission started. Say: show missions."
                 }
+                file == null && spoken in listOf("vortex", "show vortex", "open vortex", "command center", "command centre") ->
+                    openInApp(context, "@vortex", "CORE", "Opening the Vortex.")
+                file == null && Regex("^(?:(?:turn |switch |start |stop )?(?:the )?autopilot(?: (on|off))?)$")
+                    .matches(spoken) -> {
+                    val on = !spoken.startsWith("stop") && !spoken.endsWith(" off")
+                    Autopilot.set(context, on)
+                    "Autopilot is ${if (on) "on" else "off"}."
+                }
                 growth != null -> {
                     use(growth.first)
                     growth.second

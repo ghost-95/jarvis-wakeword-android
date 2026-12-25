@@ -56,9 +56,9 @@ object Missions {
     }
 
     @Synchronized
-    fun create(context: Context, goal: String) {
+    fun create(context: Context, goal: String, auto: Boolean = false) {
         val task = JSONObject().put("id", System.currentTimeMillis()).put("goal", goal.take(1000))
-            .put("status", "PENDING").put("steps", JSONArray())
+            .put("status", "PENDING").put("steps", JSONArray()).put("auto", auto)
         log(task, "Created")
         write(context, all(context) + task)
         start(context)
@@ -91,6 +91,11 @@ object Missions {
             log(it, "Resumed")
         }
         start(context)
+    }
+
+    fun retryOnce(context: Context, id: Long) {
+        update(context, id) { it.put("retried", true) }
+        resume(context, id)
     }
 
     private fun hash(text: String) = MessageDigest.getInstance("SHA-256")
@@ -238,6 +243,7 @@ object Missions {
             context,
             "You are the ${step.getString("agent")} agent. Overall objective: $goal\nYour task: " +
                 "${step.getString("task")}\nDo only this task. Never invent facts, figures or actions.\n" +
+                "Rules the user approved:\n${Autopilot.lessons(context).joinToString("\n")}\n" +
                 "Earlier work:\n$before$evidence"
         )
     }
@@ -304,7 +310,12 @@ class MissionService : Service() {
             else startForeground(2, notification)
         } catch (_: Exception) {
         }
-        Missions.work(applicationContext) { stopSelf() }
+        val app = applicationContext
+        if (intent?.action == "cycle") Thread {
+            Autopilot.cycle(app)
+            Missions.work(app) { stopSelf() }
+        }.start()
+        else Missions.work(app) { stopSelf() }
         return START_NOT_STICKY
     }
 

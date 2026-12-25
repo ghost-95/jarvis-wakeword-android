@@ -662,6 +662,9 @@ class ChatActivity : Activity() {
         section("Personalization")
         item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
         item("◉", "Voice lock", "Answer only to my voice") { showVoiceLock() }
+        item("✺", "The Vortex", "Autopilot command centre") {
+            startActivity(Intent(this, VortexActivity::class.java))
+        }
         item("◎", "Autonomous tasks", "Plan, work, review, approve") {
             startActivity(Intent(this, MissionsActivity::class.java))
         }
@@ -742,6 +745,7 @@ class ChatActivity : Activity() {
             describeNext = true
             takePhoto()
         } else if (action == "@file") pickFile()
+        else if (action == "@vortex") startActivity(Intent(this, VortexActivity::class.java))
         else if (action == "@missions") startActivity(Intent(this, MissionsActivity::class.java))
         else if (action == "@model") {
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
