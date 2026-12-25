@@ -50,7 +50,7 @@ class FinanceActivity : Activity() {
             setTextColor(HudDesign.color(HudDesign.WHITE))
             setHintTextColor(HudDesign.color(HudDesign.MUTED))
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             background = HudDesign.panel(
                 this@FinanceActivity, "#0D1927", "#356080", 14
