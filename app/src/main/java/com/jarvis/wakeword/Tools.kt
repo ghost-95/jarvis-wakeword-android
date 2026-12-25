@@ -29,6 +29,10 @@ object Tools {
         fun core(reply: String) = "CORE" to reply
         val number = "(\\d+(?:\\.\\d+)?)"
 
+        match("(?:set |change )?theme(?: to)? (blue|gold|red|green|purple)")?.let {
+            Brain.prefs(context).edit().putString("theme", it.groupValues[1].lowercase()).apply()
+            return core("Theme set to ${it.groupValues[1].lowercase()}.")
+        }
         match("help|what can you do|show commands")?.let {
             return core(
                 "Try: calculate 25*4 · convert 5 km to miles · emi 100000 at 10 for 12 months · " +

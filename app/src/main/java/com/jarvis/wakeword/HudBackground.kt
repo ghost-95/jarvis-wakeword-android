@@ -12,6 +12,11 @@ import android.graphics.drawable.Drawable
 /** Deep gradient with a faint grid of crosses and two hairlines. */
 class HudBackground(private val density: Float) : Drawable() {
 
+    companion object {
+        /** Theme colour of the grid and hairline. */
+        var accent = 0x55C8E6
+    }
+
     private val fill = Paint()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = density }
 
@@ -27,7 +32,7 @@ class HudBackground(private val density: Float) : Drawable() {
         canvas.drawRect(bounds, fill)
         val step = 56 * density
         val arm = 3 * density
-        line.color = 0x2255C8E6
+        line.color = (0x22 shl 24) or accent
         var y = step / 2
         while (y < bounds.height()) {
             var x = step / 2
@@ -38,7 +43,7 @@ class HudBackground(private val density: Float) : Drawable() {
             }
             y += step
         }
-        line.color = 0x3355C8E6
+        line.color = (0x33 shl 24) or accent
         val edge = 8 * density
         canvas.drawLine(edge, bounds.height() * 0.09f, bounds.width() - edge, bounds.height() * 0.09f, line)
     }

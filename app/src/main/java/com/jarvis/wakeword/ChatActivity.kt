@@ -212,6 +212,11 @@ class ChatActivity : Activity() {
         updateLayout()
         renderTabs()
         chat.removeAllViews()
+        HudBackground.accent = HomePanel.accent(this)
+        if (::chatRoot.isInitialized) chatRoot.background?.invalidateSelf()
+        if (space == "HOME") {
+            chat.addView(HomePanel.build(this) { send(it, null) }, LinearLayout.LayoutParams(-1, -2))
+        }
         if (Brain.log.isEmpty()) {
             chat.addView(TextView(this).apply {
                 text = "Your personal assistant, ready when you are.\n\nAsk anything or start a voice conversation."
@@ -268,7 +273,7 @@ class ChatActivity : Activity() {
             if (cut >= 0) addSources(column, full.substring(cut))
             chat.addView(column, LinearLayout.LayoutParams(-1, -2))
         }
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        scroll.post { if (space == "HOME") scroll.scrollTo(0, 0) else scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
         private fun currentFont(): android.graphics.Typeface {

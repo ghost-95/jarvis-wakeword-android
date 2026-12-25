@@ -293,6 +293,14 @@ class AgentHub(
         Brain.lastAnswers[agent.name]?.let {
             report.addView(label("Last answer\n$it", 13f, Color.rgb(170, 195, 215)))
         }
+        orb.scaleX = 0.7f
+        orb.scaleY = 0.7f
+        orb.animate().scaleX(1f).scaleY(1f).setDuration(350).start()
+        listOf<android.view.View>(name, role, figure, report).forEachIndexed { index, view ->
+            view.alpha = 0f
+            view.translationX = 60f
+            view.animate().alpha(1f).translationX(0f).setStartDelay(index * 60L).setDuration(250).start()
+        }
         chips.forEachIndexed { index, chip ->
             val on = Agents.all[index] === agent
             chip.background = box(
