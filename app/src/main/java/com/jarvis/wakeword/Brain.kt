@@ -201,7 +201,13 @@ Follow the preferences in the saved memories."""
                 "^(?:please )?(?:suggest (?:some )?upgrades|check for upgrades)",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(message)
+            // Checked first so "find my location" is not sent to web search
+            val growth = if (file == null) Growth.handle(context, message) else null
             when {
+                growth != null -> {
+                    use(growth.first)
+                    growth.second
+                }
                 // With a file attached, the message is only a question about that file
                 file != null -> gemini(context, message, file)
                     .by(if (file.mime.startsWith("image/")) "VISION" else "FILES")
@@ -315,8 +321,7 @@ Follow the preferences in the saved memories."""
                         )
                     }
                 }
-                else -> Growth.handle(context, message)?.let { use(it.first); it.second }
-                    ?: Extras.handle(context, message)?.let { use(it.first); it.second }
+                else -> Extras.handle(context, message)?.let { use(it.first); it.second }
                     ?: Reminders.handle(context, message).by("CHRONOS")
                     ?: PhoneTools.handle(context, message).by("DEVICE")
                     ?: run {

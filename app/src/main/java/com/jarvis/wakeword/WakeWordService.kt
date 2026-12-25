@@ -18,7 +18,6 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import com.openwakeword.OpenWakeWord
 
 class WakeWordService : Service() {
 
@@ -46,7 +45,7 @@ class WakeWordService : Service() {
 
     private val main = Handler(Looper.getMainLooper())
 
-    private var detector: OpenWakeWord? = null
+    private var detector: JarvisWakeWord? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var afterSpeech: (() -> Unit)? = null
@@ -133,8 +132,8 @@ class WakeWordService : Service() {
             }
 
             if (detector == null) {
-                detector = OpenWakeWord.Builder(this)
-                    .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
+                detector = JarvisWakeWord.Builder(this)
+                    .setModel(JarvisWakeWord.BuiltInModel.HEY_JARVIS)
                     .setThreshold(0.4f)
                     .setDebounceMs(2000L)
                     .build()

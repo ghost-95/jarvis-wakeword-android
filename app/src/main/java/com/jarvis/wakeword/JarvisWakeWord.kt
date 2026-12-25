@@ -1,4 +1,4 @@
-package com.openwakeword
+package com.jarvis.wakeword
 
 import android.Manifest
 import android.content.Context
@@ -23,8 +23,8 @@ import java.nio.FloatBuffer
  *
  * Usage:
  * ```
- * val detector = OpenWakeWord.Builder(context)
- *     .setModel(OpenWakeWord.BuiltInModel.HEY_JARVIS)
+ * val detector = JarvisWakeWord.Builder(context)
+ *     .setModel(JarvisWakeWord.BuiltInModel.HEY_JARVIS)
  *     .setThreshold(0.5f)
  *     .build()
  *
@@ -34,7 +34,7 @@ import java.nio.FloatBuffer
  * detector.release()
  * ```
  */
-class OpenWakeWord private constructor(
+class JarvisWakeWord private constructor(
     private val context: Context,
     private val wakeWordModelSource: ModelSource,
     private val threshold: Float,
@@ -95,7 +95,7 @@ class OpenWakeWord private constructor(
             this.debounceMs = ms.coerceAtLeast(0)
         }
 
-        fun build(): OpenWakeWord = OpenWakeWord(
+        fun build(): JarvisWakeWord = JarvisWakeWord(
             context.applicationContext,
             modelSource,
             threshold,
@@ -118,7 +118,7 @@ class OpenWakeWord private constructor(
     // ------------------------------------------------------------------
 
     companion object {
-        private const val TAG = "OpenWakeWord"
+        private const val TAG = "JarvisWakeWord"
         private const val SAMPLE_RATE = 16000
         private const val FRAME_SAMPLES = 1280 // 80 ms
         private const val MEL_CONTEXT_SAMPLES = 480 // 160 * 3 overlap
@@ -188,7 +188,7 @@ class OpenWakeWord private constructor(
             } finally {
                 releaseAudioRecord()
             }
-        }, "OpenWakeWord")
+        }, "JarvisWakeWord")
         processingThread?.start()
     }
 

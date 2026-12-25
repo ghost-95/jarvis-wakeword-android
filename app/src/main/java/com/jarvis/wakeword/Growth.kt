@@ -41,10 +41,11 @@ object Growth {
     /** Returns (agent name, reply), or null when the message is something else. */
     fun handle(context: Context, message: String): Pair<String, String>? {
         val text = message.trim().trimEnd('.', '!', '?').replace(",", "")
+            .replace(Regex("^(?:(?:hey |ok |okay )?jarvis )?(?:(?:can|could|will) you )?(?:please )?", RegexOption.IGNORE_CASE), "")
         fun match(pattern: String) =
             Regex("^(?:please )?(?:$pattern)$", RegexOption.IGNORE_CASE).find(text)
 
-        match("where am i|(?:what is |what's )?my (?:current )?location")?.let {
+        match("where am i|locate me|(?:(?:find|show|tell me|get|check|track|what is|what's|do you know) )?my (?:current )?location")?.let {
             return "LOCATE" to whereAmI(context)
         }
         match("(?:remember|save) this (?:place|location) as (.+)")?.let {
