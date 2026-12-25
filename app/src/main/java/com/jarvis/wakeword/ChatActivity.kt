@@ -700,12 +700,23 @@ class ChatActivity : Activity() {
 
     /** Camera or file picker requested by voice. */
     private fun runAction(source: Intent?) {
+        if (source?.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val stream = source.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            val shared = source.getStringExtra(Intent.EXTRA_TEXT)
+            source.action = null
+            // Only accept content links, never a path into the app's own files
+            if (stream != null && stream.scheme == "content") attachInBackground(stream)
+            else if (shared != null) attach(Attachment("shared text", "text/plain", null, shared.take(20000)))
+            return
+        }
         val action = source?.getStringExtra("action") ?: return
         source.removeExtra("action")
         if (action == "@camera") {
             describeNext = true
             takePhoto()
         } else if (action == "@file") pickFile()
+        else if (action == "@talk") window.decorView.post { startVoice(WakeWordService.ACTION_TALK) }
     }
 
     override fun onNewIntent(intent: Intent) {

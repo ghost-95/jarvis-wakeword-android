@@ -60,6 +60,7 @@ object Voices {
         }
         runCatching {
             if (voice != null) tts.voice = voice else tts.language = Locale.UK
+        if (prefs.getString("lang", "") == "hindi") tts.language = Locale("hi", "IN")
             tts.setPitch(pitch(context, agent))
             tts.setSpeechRate(speed(context, agent))
         }

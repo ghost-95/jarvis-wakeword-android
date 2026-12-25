@@ -216,6 +216,9 @@ object Growth {
             .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(6).build()
         canvas.translate(90f, (1080 - layout.height) / 2f)
         layout.draw(canvas)
+        val brand = Brain.prefs(context).getString("brand", "").orEmpty()
+        paint.textSize = 40f
+        canvas.drawText(brand, 0f, layout.height + (1080 - layout.height) / 2f - 60f, paint)
 
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "jarvis-post-${System.currentTimeMillis()}.png")

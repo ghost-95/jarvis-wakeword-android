@@ -69,6 +69,15 @@ Follow the preferences in the saved memories."""
     private const val MARK = '\u0002'
     var onRoute: (() -> Unit)? = null
 
+    fun restoreChat(lines: List<String>) {
+        main.post {
+            log.clear()
+            log.addAll(lines.takeLast(200))
+            save()
+            onChange?.invoke()
+        }
+    }
+
     fun agentOf(line: String) = line.substringAfter(MARK, "CORE")
     fun textOf(line: String) = line.substringBefore(MARK)
 
@@ -202,11 +211,26 @@ Follow the preferences in the saved memories."""
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
-            val growth = if (file == null) Growth.handle(context, message) else null
+            val growth = if (file == null) {
+                More.handle(context, message) ?: Growth.handle(context, message)
+            } else null
+            val routine = if (file == null) More.steps(context, message) else null
             when {
                 growth != null -> {
                     use(growth.first)
                     growth.second
+                }
+                routine != null -> {
+                    use("PLANNER")
+                    val done = routine.joinToString("\n") { reply(context, it) }
+                    use("PLANNER")
+                    done
+                }
+                file != null && plain == "restore backup" ->
+                    More.restore(context, file.text.orEmpty()).by("FILES")
+                Regex("\\bcontent (plan|calendar)\\b").containsMatchIn(plain) -> {
+                    use("CREATOR")
+                    gemini(context, "$message\nGive a 7 day plan: one post idea and caption hook per day.")
                 }
                 // With a file attached, the message is only a question about that file
                 file != null -> gemini(context, message, file)
@@ -561,7 +585,13 @@ Follow the preferences in the saved memories."""
         val saved = Memory.get(context).relevant(prompt).joinToString("\n") { "- $it" }
         val web = if (canSearch) "\nYou can search the web. If the answer needs current or " +
             "live information, reply with only: SEARCH: <query>" else ""
-        val system = "$PERSONA$web\nCurrent date and time: $now\nSaved memories:\n$saved"
+        val language = when (prefs(context).getString("lang", "")) {
+            "hindi" -> "\nReply in Hindi, in Devanagari script."
+            "hinglish" -> "\nReply in Hinglish, using Latin letters."
+            "english" -> "\nReply in English."
+            else -> ""
+        }
+        val system = "$PERSONA$web$language\nCurrent date and time: $now\nSaved memories:\n$saved"
 
         val contents = JSONArray()
         // Each agent only remembers its own conversation

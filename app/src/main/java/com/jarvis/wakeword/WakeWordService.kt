@@ -445,6 +445,9 @@ class WakeWordService : Service() {
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            if (Brain.prefs(this@WakeWordService).getString("lang", "") == "hindi") {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            }
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
 
