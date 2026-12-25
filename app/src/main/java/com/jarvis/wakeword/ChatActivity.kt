@@ -432,6 +432,20 @@ class ChatActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
+    private fun showCrash() {
+        val report = Brain.prefs(this).getString("crash", null) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("JARVIS crashed last time")
+            .setMessage(report.take(900))
+            .setPositiveButton("Copy") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
+                Brain.prefs(this).edit().remove("crash").apply()
+            }
+            .setNegativeButton("Close") { _, _ -> Brain.prefs(this).edit().remove("crash").apply() }
+            .show()
+    }
+
     /** First run: ask for the key that everything depends on. */
     private fun firstRun() {
         if (!Brain.prefs(this).getString("gemini", "").isNullOrBlank()) return
@@ -859,6 +873,7 @@ class ChatActivity : Activity() {
         tts = TextToSpeech(this) { }
         runStartupDiagnostics()
         firstRun()
+        showCrash()
         if (savedInstanceState == null) runAction(intent)
 
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)

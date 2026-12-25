@@ -15,9 +15,12 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.location.Geocoder
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
@@ -45,7 +48,7 @@ object Growth {
             return "LOCATE" to whereAmI(context)
         }
         match("(?:remember|save) this (?:place|location) as (.+)")?.let {
-            val here = location(context) ?: return "LOCATE" to NO_LOCATION
+            val here = location(context) ?: return "LOCATE" to whyNoLocation(context)
             val name = it.groupValues[1].lowercase()
             Brain.prefs(context).edit()
                 .putString("place_$name", "${here.latitude},${here.longitude}").apply()
@@ -97,9 +100,6 @@ object Growth {
         return null
     }
 
-    private const val NO_LOCATION =
-        "I could not get your location. Turn on location and allow it for JARVIS."
-
     private fun day() = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     private fun ledger(context: Context) =
@@ -123,34 +123,52 @@ object Growth {
             line("This month", entries.filter { it.getString("day").startsWith(day().take(7)) })
     }
 
+    @Suppress("DEPRECATION")
     private fun location(context: Context): Location? {
         if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) !=
             PackageManager.PERMISSION_GRANTED
         ) return null
-        val manager = context.getSystemService(LocationManager::class.java)
-        val providers = manager.getProviders(true)
-        if (Build.VERSION.SDK_INT >= 30) {
-            for (provider in listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) {
-                if (provider !in providers) continue
-                var found: Location? = null
-                val wait = CountDownLatch(1)
-                runCatching {
-                    manager.getCurrentLocation(provider, null, context.mainExecutor) {
-                        found = it
-                        wait.countDown()
-                    }
-                    wait.await(8, TimeUnit.SECONDS)
+        return runCatching {
+            val manager = context.getSystemService(LocationManager::class.java)
+            val providers = manager.getProviders(true).filter { it != LocationManager.PASSIVE_PROVIDER }
+            var found: Location? = null
+            val wait = CountDownLatch(1)
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    found = location
+                    wait.countDown()
                 }
-                found?.let { return it }
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+                @Deprecated("Needed before Android 11")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
             }
-        }
-        return providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
-            .maxByOrNull { it.time }
+            // Ask every provider at once and take whichever answers first
+            providers.forEach {
+                runCatching { manager.requestSingleUpdate(it, listener, Looper.getMainLooper()) }
+            }
+            if (providers.isNotEmpty()) wait.await(15, TimeUnit.SECONDS)
+            manager.removeUpdates(listener)
+            found ?: providers.mapNotNull {
+                runCatching { manager.getLastKnownLocation(it) }.getOrNull()
+            }.maxByOrNull { it.time }
+        }.getOrNull()
+    }
+
+    /** Says which of the three usual problems it is. */
+    private fun whyNoLocation(context: Context): String {
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) return "Location is not allowed. Open Settings, Apps, JARVIS, Permissions, Location."
+        val manager = context.getSystemService(LocationManager::class.java)
+        val on = manager.getProviders(true).any { it != LocationManager.PASSIVE_PROVIDER }
+        if (!on) return "Your phone's location is off. Turn it on and ask again."
+        return "No location fix yet. Keep JARVIS open, go near a window and ask again."
     }
 
     @Suppress("DEPRECATION")
     private fun whereAmI(context: Context): String {
-        val here = location(context) ?: return NO_LOCATION
+        val here = location(context) ?: return whyNoLocation(context)
         val address = runCatching {
             Geocoder(context).getFromLocation(here.latitude, here.longitude, 1)
                 ?.firstOrNull()?.getAddressLine(0)

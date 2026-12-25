@@ -33,6 +33,7 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:label="JARVIS"
         android:theme="@android:style/Theme.Material.NoActionBar">
