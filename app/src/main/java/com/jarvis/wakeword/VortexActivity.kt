@@ -35,85 +35,135 @@ private val COLORS = intArrayOf(
     0xFFFFBE46.toInt(), 0xFFFF6496.toInt(), 0xFFFF8A50.toInt()
 )
 
-/** The glowing core with the agents circling it. The working agent lights up. */
+/** Central JARVIS brain core with orbital tracks, live data arcs, and orbiting agents. */
 class VortexView(context: Context) : View(context) {
 
     var active = ""
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
-    private val seeds = FloatArray(90) { Random.nextFloat() }
+    private val seeds = FloatArray(110) { Random.nextFloat() }
     private val d = resources.displayMetrics.density
     private var glow: RadialGradient? = null
+    private var coreGlow: RadialGradient? = null
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        glow = RadialGradient(w / 2f, h / 2f, maxOf(w * 0.3f, 1f),
-            0x881E78FF.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+        val cx = w / 2f
+        val cy = h / 2f
+        glow = RadialGradient(
+            cx, cy, maxOf(w * 0.44f, 1f),
+            0x661658B8.toInt(), 0x00000000, Shader.TileMode.CLAMP
+        )
+        coreGlow = RadialGradient(
+            cx, cy, maxOf(minOf(w, h) * 0.22f, 1f),
+            0xCC64C8FF.toInt(), 0x00000000, Shader.TileMode.CLAMP
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
         val time = SystemClock.uptimeMillis() / 1000f
         val cx = width / 2f
         val cy = height / 2f
-        val speed = if (active.isEmpty()) 0.6f else 1.8f
+        val busy = active.isNotEmpty()
+        val speed = if (busy) 1.9f else 0.7f
+        val baseR = minOf(width, height) * 0.11f
+        val pulse = 1f + (if (busy) 0.14f else 0.06f) * sin(time * (if (busy) 5.5f else 2.6f))
 
         paint.shader = glow
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(cx, cy, width * 0.3f, paint)
+        canvas.drawCircle(cx, cy, width * 0.44f, paint)
         paint.shader = null
 
-        // Twisting strands
+        val rx = width * 0.39f
+        val ry = height * 0.36f
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = d * 0.7f
-        for (i in 0 until 26) {
-            val phase = i * 0.48f + time * speed
+        for (ring in 1..3) {
+            val scale = 0.52f + ring * 0.16f
+            paint.strokeWidth = d * (if (ring == 2) 1.1f else 0.7f)
+            paint.color = Color.argb(if (busy) 58 else 32, 95, 185, 255)
+            canvas.drawOval(
+                cx - rx * scale, cy - ry * scale,
+                cx + rx * scale, cy + ry * scale,
+                paint
+            )
+        }
+
+        paint.strokeWidth = d * 0.75f
+        for (i in 0 until 28) {
+            val phase = i * 0.45f + time * speed
             path.reset()
             for (step in 0..24) {
                 val t = step / 24f
-                val wide = width * (0.04f + 0.13f * kotlin.math.abs(t - 0.5f)) * (0.6f + seeds[i])
+                val wide = width * (0.03f + 0.14f * kotlin.math.abs(t - 0.5f)) * (0.55f + seeds[i])
                 val x = cx + sin(phase + t * 7f) * wide
-                val y = height * 0.04f + t * height * 0.92f
+                val y = height * 0.05f + t * height * 0.90f
                 if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            paint.color = Color.argb(60 + (i % 5) * 18, 130, 200, 255)
+            paint.color = Color.argb(if (busy) 92 else 58, 125, 205, 255)
             canvas.drawPath(path, paint)
         }
 
-        // Rising sparks
         paint.style = Paint.Style.FILL
         for (i in seeds.indices) {
-            val t = (seeds[i] * 7f + time * speed * 0.08f) % 1f
-            val x = cx + sin(i + time * speed + t * 6f) * width * 0.13f * seeds[(i + 31) % seeds.size]
-            paint.color = Color.argb((sin(t * PI).toFloat() * 230).toInt(), 200, 235, 255)
-            canvas.drawCircle(x, height * (1f - t), d * (0.8f + seeds[(i + 7) % seeds.size] * 1.8f), paint)
+            val t = (seeds[i] * 7f + time * speed * 0.09f) % 1f
+            val x = cx + sin(i + time * speed + t * 6f) * width * 0.16f * seeds[(i + 31) % seeds.size]
+            val alpha = (sin(t * PI).toFloat() * (if (busy) 245 else 185)).toInt().coerceIn(0, 255)
+            paint.color = Color.argb(alpha, 210, 240, 255)
+            canvas.drawCircle(x, height * (1f - t), d * (0.9f + seeds[(i + 7) % seeds.size] * 1.9f), paint)
         }
 
-        // Agents in orbit
-        val rx = width * 0.39f
-        val ry = height * 0.36f
-        paint.textSize = d * 9
+        paint.shader = coreGlow
+        canvas.drawCircle(cx, cy, baseR * 2.2f * pulse, paint)
+        paint.shader = null
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = d * 2f
+        paint.color = Color.argb(210, 120, 215, 255)
+        canvas.drawCircle(cx, cy, baseR * pulse, paint)
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(220, 16, 48, 86)
+        canvas.drawCircle(cx, cy, baseR * 0.78f * pulse, paint)
+
+        paint.textSize = d * 10.5f
         paint.textAlign = Paint.Align.CENTER
+        paint.color = Color.rgb(225, 245, 255)
+        canvas.drawText("JARVIS", cx, cy + d * 3.5f, paint)
+
+        paint.textSize = d * 9f
         AGENTS.forEachIndexed { i, name ->
-            val angle = i * (2 * PI / AGENTS.size).toFloat() + time * 0.08f
+            val angle = i * (2 * PI / AGENTS.size).toFloat() + time * (if (busy) 0.18f else 0.09f)
             val x = cx + cos(angle) * rx
             val y = cy + sin(angle) * ry
-            val on = name == active
-            val radius = d * if (on) 17f + sin(time * 6) * 2 else 13f
+            val on = name.equals(active, ignoreCase = true)
+
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = d
-            paint.color = Color.argb(if (on) 220 else 60, 120, 190, 255)
+            paint.strokeWidth = d * (if (on) 2.2f else 0.9f)
+            paint.color = Color.argb(if (on) 235 else 55, 115, 195, 255)
             canvas.drawLine(x, y, cx, cy, paint)
+
+            if (on) {
+                val p = (time * 1.6f) % 1f
+                val px = x + (cx - x) * p
+                val py = y + (cy - y) * p
+                paint.style = Paint.Style.FILL
+                paint.color = COLORS[i]
+                canvas.drawCircle(px, py, d * 4f, paint)
+            }
+
+            val radius = d * if (on) 18f + sin(time * 6.5f) * 2.5f else 13f
             paint.style = Paint.Style.FILL
-            paint.color = (COLORS[i] and 0x00FFFFFF) or (if (on) 0xCC000000.toInt() else 0x44000000)
+            paint.color = (COLORS[i] and 0x00FFFFFF) or (if (on) 0xDD000000.toInt() else 0x55000000)
             canvas.drawCircle(x, y, radius, paint)
+
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = d * 1.5f
+            paint.strokeWidth = d * (if (on) 2.6f else 1.5f)
             paint.color = COLORS[i]
             canvas.drawCircle(x, y, radius, paint)
+
             paint.style = Paint.Style.FILL
-            paint.color = Color.WHITE
+            paint.color = if (on) Color.rgb(255, 245, 190) else Color.WHITE
             canvas.drawText(name, x, y + radius + d * 11, paint)
         }
-        // About 30 frames a second, to spare the battery
         postInvalidateDelayed(33)
     }
 }
