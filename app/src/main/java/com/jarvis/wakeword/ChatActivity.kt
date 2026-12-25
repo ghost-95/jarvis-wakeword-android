@@ -699,6 +699,23 @@ class ChatActivity : Activity() {
     private var describeNext = false
 
     /** Camera or file picker requested by voice. */
+    private var stoppedAt = 0L
+
+    private fun autoListen() = Brain.prefs(this).getBoolean("auto_listen", true)
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAt = System.currentTimeMillis()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        // Coming back after a while counts as opening the app
+        if (autoListen() && System.currentTimeMillis() - stoppedAt > 30000 &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) startVoice(WakeWordService.ACTION_TALK)
+    }
+
     private fun runAction(source: Intent?) {
         if (source?.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
@@ -716,6 +733,17 @@ class ChatActivity : Activity() {
             describeNext = true
             takePhoto()
         } else if (action == "@file") pickFile()
+        else if (action == "@folder") {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 5)
+        } else if (action.startsWith("@doc:")) {
+            val uri = Uri.parse(action.removePrefix("@doc:"))
+            // Only files inside the folder the user shared
+            val folder = Brain.prefs(this).getString("folder", null)
+            if (folder != null && uri.scheme == "content" && uri.toString().startsWith("$folder/")) {
+                attachInBackground(uri)
+            }
+        }
         else if (action == "@talk") window.decorView.post { startVoice(WakeWordService.ACTION_TALK) }
     }
 
@@ -895,7 +923,10 @@ class ChatActivity : Activity() {
         val missing = wanted.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
-        if (missing.isEmpty()) startVoice(null)
+        if (missing.isEmpty()) {
+            val opened = savedInstanceState == null && intent.action == Intent.ACTION_MAIN
+            startVoice(if (opened && autoListen()) WakeWordService.ACTION_TALK else null)
+        }
         else requestPermissions(missing.toTypedArray(), 1)
     }
 
@@ -1176,10 +1207,10 @@ class ChatActivity : Activity() {
                 }
             })
             addView(Button(this@ChatActivity).apply {
-                val on = prefs.getBoolean("talk_over", false)
+                val on = prefs.getBoolean("talk_over", true)
                 text = "Talk-over interrupt (experimental): " + if (on) "ON" else "OFF"
                 setOnClickListener {
-                    val next = !prefs.getBoolean("talk_over", false)
+                    val next = !prefs.getBoolean("talk_over", true)
                     prefs.edit().putBoolean("talk_over", next).apply()
                     text = "Talk-over interrupt (experimental): " + if (next) "ON" else "OFF"
                 }
@@ -1232,6 +1263,14 @@ class ChatActivity : Activity() {
             else {
                 describeNext = false
                 contentResolver.delete(photo, null, null) // remove the empty entry
+            }
+            return
+        }
+        if (requestCode == 5) {
+            if (resultCode == RESULT_OK && file != null) {
+                contentResolver.takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                Brain.prefs(this).edit().putString("folder", file.toString()).apply()
+                Toast.makeText(this, "Folder shared. Say: list files.", Toast.LENGTH_LONG).show()
             }
             return
         }

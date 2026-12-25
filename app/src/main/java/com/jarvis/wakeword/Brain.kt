@@ -270,6 +270,22 @@ Follow the preferences in the saved memories."""
                     gemini(context, "Plan a short trip to ${trip.groupValues[1]}: days, travel, " +
                         "packing list and rough budget in rupees. Say that prices need checking.")
                 }
+                file == null && Regex("^(allow|choose|change) (a |the |my )?folder$|^(give )?access (to )?(my )?(storage|files)$")
+                    .matches(plain) -> openInApp(context, "@folder", "FILES", "Choose the folder to share with me.")
+                file == null && Regex("^(list|show)( my| the)?( folder)? files$").matches(plain) -> {
+                    use("FILES")
+                    Folder.list(context)
+                }
+                file == null && Regex("^(read|open) file .+").matches(plain) -> {
+                    val found = Folder.find(context, plain.substringAfter("file ").trim())
+                    if (found == null) "I cannot find that file. Say: list files.".also { use("FILES") }
+                    else openInApp(context, "@doc:$found", "FILES", "Attached. Ask me about it.")
+                }
+                file == null && Regex("^(please )?(generate|create|make|draw) (an? )?(image|picture) (of )?.+")
+                    .matches(plain) -> {
+                    use("CREATOR")
+                    Folder.picture(context, message)
+                }
                 // With a file attached, the message is only a question about that file
                 file != null -> gemini(context, message, file)
                     .by(if (file.mime.startsWith("image/")) "VISION" else "FILES")

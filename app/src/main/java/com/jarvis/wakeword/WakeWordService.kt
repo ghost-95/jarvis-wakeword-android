@@ -327,7 +327,7 @@ class WakeWordService : Service() {
 
         sendStatus(STATE_SPEAKING, text)
 
-        if (interruptible && Brain.prefs(this).getBoolean("talk_over", false)) bargeIn.start()
+        if (interruptible && Brain.prefs(this).getBoolean("talk_over", true)) bargeIn.start()
 
         val result = tts?.speak(
             text.take(3000),
