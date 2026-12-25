@@ -281,6 +281,8 @@ Follow the preferences in the saved memories."""
                         "every point, like (p. 4). Give key figures as a short list, then risks. If something is " +
                         "not in the document, say so.", file)
                 }
+                file == null && spoken in listOf("hud", "show hud", "open hud", "dashboard", "show dashboard") ->
+                    openInApp(context, "@hud", "CORE", "Opening the dashboard.")
                 growth != null -> {
                     use(growth.first)
                     growth.second
@@ -625,7 +627,7 @@ Follow the preferences in the saved memories."""
     fun activity(context: Context): List<String> =
         prefs(context).getString("activity", "").orEmpty().split("\n").filter { it.isNotBlank() }
 
-    private fun canOpen(context: Context) = ChatActivity.visible ||
+    private fun canOpen(context: Context) = ChatActivity.visible || HudActivity.visible ||
         PlayerActivity.current != null || android.provider.Settings.canDrawOverlays(context)
 
     private const val NEED_OVERLAY =

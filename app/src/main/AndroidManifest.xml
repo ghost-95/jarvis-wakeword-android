@@ -105,6 +105,12 @@
             android:exported="false" />
 
         <activity
+            android:name=".HudActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".VortexActivity"
             android:exported="false" />
 

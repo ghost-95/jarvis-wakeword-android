@@ -664,6 +664,9 @@ class ChatActivity : Activity() {
         item("⬢", "Knowledge graph", "Companies, people and filings") {
             startActivity(Intent(this, GraphActivity::class.java))
         }
+        item("◈", "Command HUD", "All screens in one place") {
+            startActivity(Intent(this, HudActivity::class.java))
+        }
         item("✺", "The Vortex", "Autopilot command centre") {
             startActivity(Intent(this, VortexActivity::class.java))
         }
@@ -751,6 +754,7 @@ class ChatActivity : Activity() {
             takePhoto()
         } else if (action == "@file") pickFile()
         else if (action == "@vortex") startActivity(Intent(this, VortexActivity::class.java))
+        else if (action == "@hud") startActivity(Intent(this, HudActivity::class.java))
         else if (action == "@missions") startActivity(Intent(this, MissionsActivity::class.java))
         else if (action == "@model") {
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -938,6 +942,11 @@ class ChatActivity : Activity() {
         firstRun()
         showCrash()
         if (savedInstanceState == null) runAction(intent)
+        // Show the dashboard first, once the app has been set up
+        if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN && intent.getStringExtra("action") == null &&
+            Brain.prefs(this).getBoolean("hud_home", true) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) startActivity(Intent(this, HudActivity::class.java))
 
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
