@@ -132,6 +132,17 @@ object Reminders {
         load(context).forEach { schedule(context, it.getInt("id"), it.getLong("time")) }
     }
 
+    /** Today's briefing, shown like any other reminder. */
+    fun daily(context: Context) {
+        val tasks = Extras.tasks(context)
+        val text = "Good day. " + list(context) +
+            if (tasks.isEmpty()) "" else " Tasks: ${tasks.joinToString(", ")}."
+        val all = load(context)
+        all.add(JSONObject().put("id", 7002).put("time", System.currentTimeMillis()).put("text", text))
+        store(context, all)
+        fire(context, 7002)
+    }
+
     fun fire(context: Context, id: Int) {
         val all = load(context)
         val due = all.firstOrNull { it.getInt("id") == id } ?: return
@@ -168,7 +179,15 @@ object Reminders {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) Reminders.restore(context)
+        if (intent.getBooleanExtra("daily", false)) {
+            if (Brain.prefs(context).contains("daily")) {
+                Reminders.daily(context)
+                Extras.scheduleDaily(context)
+            }
+        } else if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            Reminders.restore(context)
+            Extras.scheduleDaily(context)
+        }
         else Reminders.fire(context, intent.getIntExtra("id", 0))
     }
 }

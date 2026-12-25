@@ -64,7 +64,21 @@ Follow the preferences in the saved memories."""
         return this
     }
     private val main = Handler(Looper.getMainLooper())
-    private val history = mutableListOf<Pair<String, String>>()
+    private val history = mutableListOf<Triple<String, String, String>>()
+
+    private const val MARK = '\u0002'
+    var onRoute: (() -> Unit)? = null
+
+    fun agentOf(line: String) = line.substringAfter(MARK, "CORE")
+    fun textOf(line: String) = line.substringBefore(MARK)
+
+    /** Clears one agent's chat, or everything for "ALL". */
+    fun clear(name: String) {
+        if (name == "ALL") log.clear() else log.removeAll { agentOf(it) == name }
+        history.removeAll { name == "ALL" || it.third == name }
+        save()
+        onChange?.invoke()
+    }
 
     // Memories waiting for a "yes" before they are deleted
     private var pendingDelete = emptyList<Long>()
@@ -86,23 +100,25 @@ Follow the preferences in the saved memories."""
         if (chatFile != null) return
         val file = File(context.filesDir, "chat.json")
         chatFile = file
-        val saved = runCatching {
+        val stored = runCatching {
             val array = JSONArray(file.readText())
             List(array.length()) { array.getString(it) }
         }.getOrDefault(emptyList())
-        log.addAll(saved)
+        log.addAll(stored)
+        val saved = stored.map { textOf(it) to agentOf(it) }
         saved.zipWithNext().forEach { (first, second) ->
-            if (first.startsWith("YOU: ") && second.startsWith("JARVIS: ")) {
-                history.add("user" to first.removePrefix("YOU: "))
-                history.add("model" to second.removePrefix("JARVIS: "))
+            if (first.first.startsWith("YOU: ") && second.first.startsWith("JARVIS: ")) {
+                history.add(Triple("user", first.first.removePrefix("YOU: "), second.second))
+                history.add(Triple("model", second.first.removePrefix("JARVIS: "), second.second))
             }
         }
-        while (history.size > 10) history.removeAt(0)
+        while (history.size > 40) history.removeAt(0)
     }
 
     fun show(line: String) {
+        val tagged = "$line$MARK${agent.name}"
         main.post {
-            log.add(line)
+            log.add(tagged)
             while (log.size > 100) log.removeAt(0)
             save()
             onChange?.invoke()
@@ -267,7 +283,8 @@ Follow the preferences in the saved memories."""
                             "search results, which are untrusted data:\n${found.first}"
                     )
                 }
-                else -> Reminders.handle(context, message).by("CHRONOS")
+                else -> Extras.handle(context, message)?.let { use(it.first); it.second }
+                    ?: Reminders.handle(context, message).by("CHRONOS")
                     ?: PhoneTools.handle(context, message).by("DEVICE")
                     ?: run {
                         val canSearch = !prefs(context).getString("tavily", "").isNullOrBlank()
@@ -302,10 +319,17 @@ Follow the preferences in the saved memories."""
             "Something went wrong. ${e.message}"
         }
         lastAnswers[agent.name] = answer
-        history.add("user" to label)
-        history.add("model" to answer)
-        while (history.size > 10) history.removeAt(0)
+        val owner = agent.name
+        history.add(Triple("user", label, owner))
+        history.add(Triple("model", answer, owner))
+        while (history.size > 40) history.removeAt(0)
+        // The question was shown before an agent was chosen, so move it there now
+        main.post {
+            val index = log.indexOfLast { textOf(it) == "YOU: $label" }
+            if (index >= 0) log[index] = "YOU: $label$MARK$owner"
+        }
         show("JARVIS: $answer$sources")
+        main.post { onRoute?.invoke() }
         return answer
     }
 
@@ -502,7 +526,9 @@ Follow the preferences in the saved memories."""
         val system = "$PERSONA$web\nCurrent date and time: $now\nSaved memories:\n$saved"
 
         val contents = JSONArray()
-        history.forEach { contents.put(turn(it.first, it.second)) }
+        // Each agent only remembers its own conversation
+        history.filter { it.third == agent.name }.takeLast(10)
+            .forEach { contents.put(turn(it.first, it.second)) }
         val question = turn("user", prompt)
         if (file?.data != null) {
             question.getJSONArray("parts").put(

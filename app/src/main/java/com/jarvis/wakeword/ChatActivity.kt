@@ -41,6 +41,8 @@ class ChatActivity : Activity() {
 
     private lateinit var voiceStatus: TextView
     private var idle = true
+    private var space = "HOME"
+    private lateinit var tabs: LinearLayout
     private lateinit var chatRoot: LinearLayout
     private lateinit var voiceModeView: VoiceModeView
     private var voiceUiVisible = false
@@ -156,10 +158,10 @@ class ChatActivity : Activity() {
     /** Once a chat starts, the orb and greeting make room for the messages. */
     private fun updateLayout() {
         if (!::greeting.isInitialized) return
-        val hero = if (Brain.log.isEmpty()) View.VISIBLE else View.GONE
+        val hero = if (space == "HOME") View.VISIBLE else View.GONE
         reactor.visibility = hero
         greeting.visibility = hero
-        voiceStatus.visibility = if (Brain.log.isEmpty() || !idle) View.VISIBLE else View.GONE
+        voiceStatus.visibility = if (space == "HOME" || !idle) View.VISIBLE else View.GONE
     }
 
     /** Message text, with search sources shown as small tappable cards. */
@@ -183,8 +185,32 @@ class ChatActivity : Activity() {
         }
     }
 
+    private fun renderTabs() {
+        if (!::tabs.isInitialized) return
+        tabs.removeAllViews()
+        val used = Brain.log.map { Brain.agentOf(it) }.toSet()
+        (listOf("HOME", "ALL") + Agents.all.map { it.name }.filter { it in used }).forEach { name ->
+            tabs.addView(button(name, if (name == space) "#075A91" else "#0D1B29") {
+                space = name
+                render()
+            }.apply {
+                textSize = 12f
+                minHeight = dp(34)
+                setOnLongClickListener {
+                    if (name != "HOME") AlertDialog.Builder(this@ChatActivity)
+                        .setMessage("Clear the $name chat?")
+                        .setPositiveButton("Clear") { _, _ -> Brain.clear(name) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                    true
+                }
+            }, spaced())
+        }
+    }
+
     private fun render() {
         updateLayout()
+        renderTabs()
         chat.removeAllViews()
         if (Brain.log.isEmpty()) {
             chat.addView(TextView(this).apply {
@@ -196,7 +222,13 @@ class ChatActivity : Activity() {
                 setLineSpacing(dp(5).toFloat(), 1f)
             }, LinearLayout.LayoutParams(-1, -2))
         }
-        Brain.log.forEach { line ->
+        val shown = when (space) {
+            "HOME" -> emptyList()
+            "ALL" -> Brain.log.toList()
+            else -> Brain.log.filter { Brain.agentOf(it) == space }
+        }
+        shown.forEach { entry ->
+            val line = Brain.textOf(entry)
             val mine = line.startsWith("YOU: ")
             val full = line.removePrefix("YOU: ").removePrefix("JARVIS: ")
             val cut = if (mine) -1 else Regex("\n\nSources? ?[(:]").find(full)?.range?.first ?: -1
@@ -207,7 +239,7 @@ class ChatActivity : Activity() {
                 setPadding(dp(2), dp(7), dp(2), dp(7))
             }
             column.addView(TextView(this).apply {
-                text = if (mine) "YOU" else "J.A.R.V.I.S."
+                text = if (mine) "YOU" else "J.A.R.V.I.S.  ·  ${Brain.agentOf(entry)}"
                 textSize = 10f
                 letterSpacing = 0.16f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -372,6 +404,45 @@ class ChatActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .show()
     }
+    private fun showMemories() {
+        val saved = Memory.get(this).all()
+        if (saved.isEmpty()) {
+            Toast.makeText(this, "No saved memories yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Tap a memory to delete it")
+            .setItems(saved.map { it.second }.toTypedArray()) { _, i ->
+                AlertDialog.Builder(this)
+                    .setMessage("Delete: ${saved[i].second}?")
+                    .setPositiveButton("Delete") { _, _ -> Memory.get(this).delete(listOf(saved[i].first)) }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun backup() {
+        val list = org.json.JSONArray(Memory.get(this).all().reversed().map { it.second })
+        val ok = Extras.download(this, "jarvis-memories-${System.currentTimeMillis()}.json", "application/json") {
+            it.write(list.toString().toByteArray())
+        }
+        val message = if (ok) "Saved to Downloads. Restore with Settings, Import memories." else "Backup failed."
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    /** First run: ask for the key that everything depends on. */
+    private fun firstRun() {
+        if (!Brain.prefs(this).getString("gemini", "").isNullOrBlank()) return
+        AlertDialog.Builder(this)
+            .setTitle("Welcome, Sir")
+            .setMessage("Add your Gemini API key (and a Tavily key for web search and music).")
+            .setPositiveButton("Add keys") { _, _ -> showSettings() }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
     private fun showActivity() {
         val lines = Brain.activity(this)
         AlertDialog.Builder(this)
@@ -562,8 +633,8 @@ class ChatActivity : Activity() {
 
         section("Workspace")
         item("＋", "New conversation", "Start with a clean chat") {
-            Brain.log.clear()
-            render()
+            space = "HOME"
+            Brain.clear("ALL")
         }
         item("◈", "Memory", "What JARVIS remembers") { send("Show my saved memories.", null) }
         item("⌕", "Research", "Search and verify information") { showAgents("SCOUT") }
@@ -572,6 +643,9 @@ class ChatActivity : Activity() {
         section("Personalization")
         item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
         item("◉", "Voice lock", "Answer only to my voice") { showVoiceLock() }
+        item("✓", "Tasks", "Your task list") { send("show tasks", null) }
+        item("✎", "Memory manager", "View and delete memories") { showMemories() }
+        item("⇩", "Backup memories", "Save a copy to Downloads") { backup() }
         item("≡", "Activity", "Which agent and model answered") { showActivity() }
         item("Aa", "Appearance", "Fonts and text size") { showAppearance() }
         item("⚙", "Settings", "AI keys, model and app options") { showSettings() }
@@ -680,6 +754,11 @@ class ChatActivity : Activity() {
         header.addView(titleView, LinearLayout.LayoutParams(0, dp(52), 1f))
         header.addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(48)))
         root.addView(header)
+        tabs = LinearLayout(this)
+        root.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabs)
+        })
 
         reactor = OrbView(this)
         reactor.setOnClickListener {
@@ -779,10 +858,12 @@ class ChatActivity : Activity() {
 
         tts = TextToSpeech(this) { }
         runStartupDiagnostics()
+        firstRun()
         if (savedInstanceState == null) runAction(intent)
 
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        wanted.add(Manifest.permission.READ_CONTACTS)
         val missing = wanted.filter {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
@@ -1005,6 +1086,10 @@ class ChatActivity : Activity() {
 
         Brain.onChange = { render() }
         Brain.onChange?.invoke()
+        Brain.onRoute = {
+            space = Brain.agent.name
+            render()
+        }
         Brain.onAgent = {
             reactor.tint = Brain.agent.color
             if (::voiceModeView.isInitialized && voiceUiVisible) voiceModeView.showAgent()
@@ -1015,6 +1100,7 @@ class ChatActivity : Activity() {
         visible = false
         Brain.onChange = null
         Brain.onAgent = null
+        Brain.onRoute = null
 
         try {
             unregisterReceiver(voiceStatusReceiver)
