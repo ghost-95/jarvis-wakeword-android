@@ -662,6 +662,10 @@ class ChatActivity : Activity() {
         section("Personalization")
         item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
         item("◉", "Voice lock", "Answer only to my voice") { showVoiceLock() }
+        item("◎", "Autonomous tasks", "Plan, work, review, approve") {
+            startActivity(Intent(this, MissionsActivity::class.java))
+        }
+        item("⚡", "Background check", "Keep replying inside other apps") { send("background check", null) }
         item("✓", "Tasks", "Your task list") { send("show tasks", null) }
         item("✎", "Memory manager", "View and delete memories") { showMemories() }
         item("⇩", "Backup memories", "Save a copy to Downloads") { backup() }
@@ -738,6 +742,7 @@ class ChatActivity : Activity() {
             describeNext = true
             takePhoto()
         } else if (action == "@file") pickFile()
+        else if (action == "@missions") startActivity(Intent(this, MissionsActivity::class.java))
         else if (action == "@model") {
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")

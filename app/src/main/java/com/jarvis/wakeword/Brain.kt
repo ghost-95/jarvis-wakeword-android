@@ -223,6 +223,24 @@ Follow the preferences in the saved memories."""
                 .find(message.trim())
             val routine = if (file == null) More.steps(context, message) else null
             when {
+                file == null && Regex("^(?:(?:turn on|switch on|switch to|enable) )?(?:the )?online(?: mode)?(?: on)?$|^go online$")
+                    .matches(spoken) -> {
+                    prefs(context).edit().putBoolean("offline", false).apply()
+                    Offline.unload()
+                    if (Offline.active(context)) "I still cannot reach the internet, so I am answering offline."
+                    else "Online mode is on."
+                }
+                file == null && spoken in listOf("background check", "fix background", "run in background") ->
+                    background(context)
+                file == null && spoken in listOf("missions", "show missions", "open missions", "autonomous tasks") ->
+                    openInApp(context, "@missions", "PLANNER", "Opening your missions.")
+                file == null && Regex("^(?:(?:hey |ok )?jarvis[, ]+)?(?:(?:start a |new )?mission)[:, ]+(?:to )?(.+)", RegexOption.IGNORE_CASE)
+                    .find(message.trim()) != null -> {
+                    use("PLANNER")
+                    val goal = Regex("mission[:, ]+(?:to )?(.+)", RegexOption.IGNORE_CASE).find(message.trim())!!.groupValues[1]
+                    Missions.create(context, goal)
+                    "Mission started. Say: show missions."
+                }
                 growth != null -> {
                     use(growth.first)
                     growth.second
@@ -452,20 +470,69 @@ Follow the preferences in the saved memories."""
         } catch (e: Exception) {
             "Something went wrong. ${e.message}"
         }
-        lastAnswers[agent.name] = answer
+        val tidy = tidy(answer)
+        lastAnswers[agent.name] = tidy
         val owner = agent.name
         history.add(Triple("user", label, owner))
-        history.add(Triple("model", answer, owner))
+        history.add(Triple("model", tidy, owner))
         while (history.size > 40) history.removeAt(0)
         // The question was shown before an agent was chosen, so move it there now
         main.post {
             val index = log.indexOfLast { textOf(it) == "YOU: $label" }
             if (index >= 0) log[index] = "YOU: $label$MARK$owner"
         }
-        show("JARVIS: $answer$sources")
+        show("JARVIS: $tidy$sources")
         main.post { onRoute?.invoke() }
-        return answer
+        return tidy
     }
+
+    /** The chat shows plain text, so remove the model's formatting marks (code is left alone). */
+    private fun tidy(text: String) = if (text.contains("```")) text else text
+        .replace("**", "")
+        .replace(Regex("(?m)^#{1,6} +"), "")
+        .replace(Regex("(?m)^(\\s*)[*-] +"), "$1• ")
+
+    private fun background(context: Context): String {
+        use("DEVICE")
+        val exempt = context.getSystemService(android.os.PowerManager::class.java)
+            .isIgnoringBatteryOptimizations(context.packageName)
+        val overlay = android.provider.Settings.canDrawOverlays(context)
+        if (!exempt && ChatActivity.visible) runCatching {
+            context.startActivity(android.content.Intent(
+                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                android.net.Uri.parse("package:" + context.packageName)
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        return "Battery limit: ${if (exempt) "off, good" else "on. Allow the request"}. " +
+            "Open over other apps: ${if (overlay) "allowed" else "not allowed"}. " +
+            "On this phone also turn on Autostart and set Battery saver to No restrictions in App info."
+    }
+
+    /** One model request with no chat history, used by autonomous missions. */
+    fun think(context: Context, prompt: String): String {
+        val system = "You are a careful worker inside J.A.R.V.I.S. Reply in plain text. Never claim an action you did not do."
+        if (Offline.active(context)) {
+            val answer = Offline.ask(context, system, prompt)
+            check(!answer.startsWith("The offline model failed")) { answer }
+            return answer
+        }
+        val key = prefs(context).getString("gemini", "") ?: ""
+        check(key.isNotBlank()) { "Add your Gemini API key in Settings" }
+        val fast = prefs(context).getString("model", "gemini-3.5-flash-lite").orEmpty().ifBlank { "gemini-3.5-flash-lite" }
+        val smart = prefs(context).getString("smart_model", "gemini-3.8-flash").orEmpty().ifBlank { fast }
+        val body = JSONObject()
+            .put("system_instruction", JSONObject().put("parts", part(system)))
+            .put("contents", JSONArray().put(turn("user", prompt)))
+        fun ask(name: String) = post(
+            "https://generativelanguage.googleapis.com/v1beta/models/$name:generateContent",
+            body, "x-goog-api-key" to key
+        )
+        val reply = try { ask(smart) } catch (e: Exception) { ask(fast) }
+        val parts = reply.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+        return (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("text") }.trim()
+    }
+
+    fun find(context: Context, query: String) = search(context, query)
 
     /** Questions whose answer changes from day to day. */
     private fun needsWeb(message: String): Boolean {
@@ -655,7 +722,7 @@ Follow the preferences in the saved memories."""
                 context,
                 "You are J.A.R.V.I.S., a friendly, concise assistant running offline on the " +
                     "user's phone. You have no live information; say so when it matters. Never " +
-                    "claim you performed an action.\nSaved memories:\n$facts\nRecent chat:\n$recent",
+                    "claim you performed an action. You also have an online mode: if they want the internet, tell them to say: online mode on.\nSaved memories:\n$facts\nRecent chat:\n$recent",
                 prompt
             )
         }
