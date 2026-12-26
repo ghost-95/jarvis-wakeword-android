@@ -182,23 +182,52 @@ object Providers {
     // ---------- coding and thinking ----------
 
     fun brainReady(context: Context) = Vault.has(context, "openrouter")
+    fun groqReady(context: Context) = Vault.has(context, "groq")
 
-    /** [turns] are (role, text) pairs, where role is "user" or "model". */
-    fun chat(context: Context, system: String, turns: List<Pair<String, String>>): String {
+    /** OpenAI-compatible chat request used by Groq and OpenRouter. */
+    private fun compatibleChat(
+        context: Context,
+        endpoint: String,
+        keyName: String,
+        modelName: String,
+        defaultModel: String,
+        system: String,
+        turns: List<Pair<String, String>>
+    ): String {
         val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
         turns.forEach {
-            messages.put(JSONObject().put("role", if (it.first == "model") "assistant" else "user").put("content", it.second))
+            messages.put(JSONObject()
+                .put("role", if (it.first == "model") "assistant" else "user")
+                .put("content", it.second))
         }
-        val model = Vault.get(context, "openrouter_model").ifBlank { "openrouter/free" }
+        val model = Vault.get(context, modelName).ifBlank { defaultModel }
         val reply = json(
-            "https://openrouter.ai/api/v1/chat/completions",
-            mapOf("Authorization" to "Bearer ${Vault.get(context, "openrouter")}"),
+            endpoint,
+            mapOf("Authorization" to "Bearer ${Vault.get(context, keyName)}"),
             JSONObject().put("model", model).put("messages", messages)
         )
-        val text = reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content").trim()
-        check(text.isNotEmpty() && text != "null") { "the model sent an empty reply" }
-        return text
+        val answer = reply.getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").optString("content").trim()
+        check(answer.isNotEmpty() && answer != "null") { "the model sent an empty reply" }
+        return answer
     }
+
+    fun groqChat(context: Context, system: String, turns: List<Pair<String, String>>): String =
+        compatibleChat(
+            context,
+            "https://api.groq.com/openai/v1/chat/completions",
+            "groq", "groq_model", "openai/gpt-oss-20b",
+            system, turns
+        )
+
+    /** [turns] are (role, text) pairs, where role is "user" or "model". */
+    fun chat(context: Context, system: String, turns: List<Pair<String, String>>): String =
+        compatibleChat(
+            context,
+            "https://openrouter.ai/api/v1/chat/completions",
+            "openrouter", "openrouter_model", "openrouter/free",
+            system, turns
+        )
 
     // ---------- images ----------
 
@@ -257,6 +286,7 @@ object Providers {
         when (which) {
             "voice" -> "PASS: received ${speech(context, "Online, sir.").size / 1000} KB of audio."
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
+            "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."
             "market" -> quote(context, if (Vault.has(context, "finnhub")) "AAPL" else "RELIANCE.BSE")
             else -> send(context, "Test from JARVIS")

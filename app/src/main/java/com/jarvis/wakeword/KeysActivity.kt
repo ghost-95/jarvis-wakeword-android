@@ -98,6 +98,38 @@ class KeysActivity : Activity() {
         }
         section("Brain and coding: OpenRouter", "openrouter.ai → Keys. Free models may keep your prompts; do not send private data.",
             "brain", "openrouter" to "API key", "openrouter_model" to "Model (blank = openrouter/free)")
+
+        section("Brain: Groq", "console.groq.com → API Keys. Default model: openai/gpt-oss-20b.",
+            "groq", "groq" to "Groq API key", "groq_model" to "Model (blank = openai/gpt-oss-20b)")
+
+        HudDesign.action(
+            this,
+            "AI PROVIDER: " + when (Brain.prefs(this).getString("ai_provider", "auto")) {
+                "groq" -> "GROQ"
+                "openrouter" -> "OPENROUTER"
+                "gemini" -> "GEMINI"
+                else -> "AUTOMATIC"
+            },
+            HudDesign.CYAN
+        ) {
+            val choices = arrayOf("Automatic", "Gemini", "Groq", "OpenRouter")
+            val current = when (Brain.prefs(this).getString("ai_provider", "auto")) {
+                "gemini" -> 1
+                "groq" -> 2
+                "openrouter" -> 3
+                else -> 0
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Choose JARVIS AI provider")
+                .setSingleChoiceItems(choices, current) { dialog, which ->
+                    val provider = arrayOf("auto", "gemini", "groq", "openrouter")[which]
+                    Brain.prefs(this).edit().putString("ai_provider", provider).apply()
+                    dialog.dismiss()
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
         section("Images: Cloudflare Workers AI", "dash.cloudflare.com → Workers AI → REST API.", "image",
             "cf_account" to "Account ID", "cf_token" to "API token")
         section("Share prices", "finnhub.io for US shares. alphavantage.co for BSE, such as RELIANCE.BSE.", "market",

@@ -891,17 +891,50 @@ Follow the preferences in the saved memories."""
                 record(context, name, System.currentTimeMillis() - started, worked)
             }
         }
-        val reply = try {
-            ask(model)
-        } catch (e: Exception) {
-            if (model == fast) throw e
-            model = fast
-            ask(model)
+        fun geminiReply(): String {
+            val reply = try {
+                ask(model)
+            } catch (e: Exception) {
+                if (model == fast) throw e
+                model = fast
+                ask(model)
+            }
+            val parts = reply.getJSONArray("candidates").getJSONObject(0)
+                .getJSONObject("content").getJSONArray("parts")
+            return (0 until parts.length())
+                .joinToString("") { parts.getJSONObject(it).optString("text") }
+                .trim()
         }
-        val parts = reply.getJSONArray("candidates").getJSONObject(0)
-            .getJSONObject("content").getJSONArray("parts")
-        return (0 until parts.length())
-            .joinToString("") { parts.getJSONObject(it).optString("text") }
+
+        // Attachments remain on Gemini. Text-only requests can use the selected provider.
+        if (file == null) {
+            val turns = history.takeLast(16).map { it.first to it.second.take(2000) } +
+                ("user" to prompt)
+            val selected = prefs(context).getString("ai_provider", "auto") ?: "auto"
+
+            when (selected) {
+                "groq" -> return runCatching {
+                    Providers.groqChat(context, system, turns)
+                }.getOrElse { geminiReply() }
+
+                "openrouter" -> return runCatching {
+                    Providers.chat(context, system, turns)
+                }.getOrElse { geminiReply() }
+
+                "auto" -> {
+                    runCatching { return geminiReply() }
+                    if (Providers.groqReady(context)) {
+                        runCatching { return Providers.groqChat(context, system, turns) }
+                    }
+                    if (Providers.brainReady(context)) {
+                        runCatching { return Providers.chat(context, system, turns) }
+                    }
+                    return geminiReply()
+                }
+            }
+        }
+
+        return geminiReply()
     }
 
     /** Universal Search five-phase integration: rich results, evidence checks and source links. */
