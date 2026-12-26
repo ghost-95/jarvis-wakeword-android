@@ -230,6 +230,13 @@ Follow the preferences in the saved memories."""
                 "^(?:please )?(?:play|listen to|watch|bajao)\\s+(.+?)[.!?]?$", RegexOption.IGNORE_CASE
             ).find(if (spoken.startsWith("play ") || spoken.startsWith("listen to ") ||
                 spoken.startsWith("watch ") || spoken.startsWith("bajao ")) spoken else message.trim())
+            val spotifyRequest = Regex(
+                "^(?:please )?(?:play|search|find)\\s+(.+?)\\s+(?:on|in)\\s+spotify[.!?]?$",
+                RegexOption.IGNORE_CASE
+            ).find(spoken) ?: Regex(
+                "^spotify\\s+(?:search|for)\\s+(.+?)[.!?]?$",
+                RegexOption.IGNORE_CASE
+            ).find(spoken)
             val verify = Regex("^(?:please )?(?:fact[- ]?check|verify)\\s+(.+)", RegexOption.IGNORE_CASE)
                 .find(message)
             val briefing = plain in listOf("good morning", "daily briefing", "brief me")
@@ -436,6 +443,9 @@ Follow the preferences in the saved memories."""
                     .matches(plain) -> openInApp(context, "@camera", "VISION", "Opening the camera.")
                 Regex("^(?:please )?(?:open (?:my )?files|attach (?:a )?file|read a file)$")
                     .matches(plain) -> openInApp(context, "@file", "FILES", "Choose a file.")
+                spotifyRequest != null -> {
+                    openSpotify(context, spotifyRequest.groupValues[1])
+                }
                 playing != null -> {
                     val (reply, links) = playMedia(context, playing.groupValues[1])
                     sources = links
@@ -698,6 +708,38 @@ Follow the preferences in the saved memories."""
                 )
         )
         return reply
+    }
+
+    /** Opens a Spotify search, preferring the installed Spotify app. */
+    private fun openSpotify(context: Context, query: String): String {
+        use("MUSIC")
+        val clean = query.trim().take(180)
+        if (clean.isBlank()) return "What would you like me to find on Spotify?"
+
+        val appIntent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse("spotify:search:${android.net.Uri.encode(clean)}")
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        return try {
+            context.startActivity(appIntent)
+            handsOff = true
+            "Opening Spotify search for $clean."
+        } catch (_: Exception) {
+            try {
+                val webIntent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(
+                        "https://open.spotify.com/search/${android.net.Uri.encode(clean)}"
+                    )
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(webIntent)
+                handsOff = true
+                "Opening Spotify search in your browser for $clean."
+            } catch (e: Exception) {
+                "I couldn't open Spotify. Please install the Spotify app or check your browser."
+            }
+        }
     }
 
     /** Finds YouTube videos through Tavily and opens them in the JARVIS player. */
