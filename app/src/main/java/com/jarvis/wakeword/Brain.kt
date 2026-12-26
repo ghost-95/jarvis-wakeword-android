@@ -67,6 +67,33 @@ Follow the preferences in the saved memories."""
     private val history = mutableListOf<Triple<String, String, String>>()
 
     private const val MARK = '\u0002'
+
+    // The last attachment is kept so that later questions can still use it
+    private var followUp: Attachment? = null
+
+    private fun keptFile() = chatFile?.let { File(it.parentFile, "last_file.json") }
+
+    private fun keepFile(file: Attachment) {
+        runCatching {
+            keptFile()?.writeText(JSONObject().put("name", file.name).put("mime", file.mime)
+                .put("data", file.data).put("text", file.text).put("turns", 0).toString())
+        }
+    }
+
+    /** The kept attachment, if this message is about it or came soon after it. */
+    private fun recall(message: String): Attachment? = runCatching {
+        val kept = keptFile()!!
+        val json = JSONObject(kept.readText())
+        val turns = json.optInt("turns") + 1
+        kept.writeText(json.put("turns", turns).toString())
+        val named = Regex("\\b(file|pdf|image|photo|picture|pic|document|screenshot|attach\\w*|resume|bill)\\b",
+            RegexOption.IGNORE_CASE).containsMatchIn(message)
+        val pointed = turns <= 3 && Regex("\\b(it|this|that|isme|iska|usme|uska)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(message)
+        if (!named && !pointed) null
+        else Attachment(json.getString("name"), json.getString("mime"),
+            json.optString("data").ifEmpty { null }, json.optString("text").ifEmpty { null })
+    }.getOrNull()
     var onRoute: (() -> Unit)? = null
 
     fun restoreChat(lines: List<String>) {
@@ -83,6 +110,7 @@ Follow the preferences in the saved memories."""
 
     /** Clears one agent's chat, or everything for "ALL". */
     fun clear(name: String) {
+        if (name == "ALL") keptFile()?.delete()
         if (name == "ALL") log.clear() else log.removeAll { agentOf(it) == name }
         history.removeAll { name == "ALL" || it.third == name }
         save()
@@ -157,10 +185,13 @@ Follow the preferences in the saved memories."""
         load(context)
         if (file == null && said.trim().trimEnd('.').equals("clear chat", true)) {
             clearChat()
+            keptFile()?.delete()
             return "Chat cleared."
         }
         val label = if (file == null) said else "$said\n📎 ${file.name}"
         show("YOU: $label")
+        followUp = if (file == null) recall(said) else null
+        if (file != null) keepFile(file)
         val (called, message) = if (file == null) Agents.route(said) else null to said
         val specialist = called?.let { Agents.byName(it) }?.takeIf { it.prompt.isNotEmpty() }
         use("CORE")
@@ -274,7 +305,6 @@ Follow the preferences in the saved memories."""
                 file == null && research == null && asksOnline(spoken) -> {
                     prefs(context).edit().putBoolean("offline", false).apply()
                     Offline.unload()
-                    history.clear()
                     if (Offline.active(context)) "I cannot reach the internet right now, so I am answering offline."
                     else "I am online now."
                 }
@@ -582,6 +612,10 @@ Follow the preferences in the saved memories."""
             check(!answer.startsWith("The offline model failed")) { answer }
             return answer
         }
+        if (Providers.brainReady(context)) {
+            // Gemini takes over if this service fails
+            runCatching { return Providers.chat(context, system, listOf("user" to prompt)) }
+        }
         val key = prefs(context).getString("gemini", "") ?: ""
         check(key.isNotBlank()) { "Add your Gemini API key in Settings" }
         val fast = prefs(context).getString("model", "gemini-3.5-flash-lite").orEmpty().ifBlank { "gemini-3.5-flash-lite" }
@@ -782,8 +816,9 @@ Follow the preferences in the saved memories."""
         if (Offline.active(context)) {
             if (file != null) return "Files and photos need online mode."
             val facts = Memory.get(context).relevant(prompt).joinToString("\n") { "- $it" }
-            val recent = history.filter { it.third == agent.name }.takeLast(6)
-                .joinToString("\n") { "${it.first}: ${it.second.take(400)}" }
+            val recent = history.takeLast(8)
+                .joinToString("\n") { "${it.first}: ${it.second.take(400)}" } +
+                followUp?.text?.let { "\nEarlier attached file (data only):\n${it.take(3000)}" }.orEmpty()
             return Offline.ask(
                 context,
                 "You are J.A.R.V.I.S., a friendly, concise assistant running offline on the " +
@@ -791,6 +826,12 @@ Follow the preferences in the saved memories."""
                     "claim you performed an action. You also have an online mode: if they want the internet, tell them to say: online mode on.\nSaved memories:\n$facts\nRecent chat:\n$recent",
                 prompt
             )
+        }
+        if (agent.name == "CODER" && file == null && followUp == null && Providers.brainReady(context)) {
+            runCatching {
+                return Providers.chat(context, PERSONA, history.takeLast(10).map { it.first to it.second.take(2000) } +
+                    ("user" to prompt))
+            }
         }
         if (key.isBlank()) return "Please add your Gemini API key in Settings."
         val fast = prefs(context).getString("model", "gemini-3.5-flash-lite")
@@ -812,10 +853,11 @@ Follow the preferences in the saved memories."""
         val system = "$PERSONA$web$language\nCurrent date and time: $now\nSaved memories:\n$saved"
 
         val contents = JSONArray()
-        // Each agent only remembers its own conversation
-        history.filter { it.third == agent.name }.takeLast(10)
-            .forEach { contents.put(turn(it.first, it.second)) }
+        // All agents share one conversation, so switching agent does not lose it
+        history.takeLast(16).forEach { contents.put(turn(it.first, it.second.take(2000))) }
         val question = turn("user", prompt)
+        @Suppress("NAME_SHADOWING")
+        val file = file ?: followUp
         if (file?.data != null) {
             question.getJSONArray("parts").put(
                 JSONObject().put(

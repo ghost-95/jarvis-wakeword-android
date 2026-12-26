@@ -844,7 +844,7 @@ class ChatActivity : Activity() {
         reactor = OrbView(this)
         reactor.setOnClickListener {
             // While JARVIS is talking, a tap stops the speech
-            if (tts?.isSpeaking == true) tts?.stop() else showRadial()
+            if (tts?.isSpeaking == true || Providers.speaking) { tts?.stop(); Providers.stop() } else showRadial()
         }
         reactor.setOnLongClickListener {
             showAgents()
@@ -1076,13 +1076,17 @@ class ChatActivity : Activity() {
 
     private fun send(message: String, file: Attachment?) {
         tts?.stop()
+        Providers.stop()
         reactor.setMode(WakeWordService.STATE_THINKING)
         Thread {
             val answer = Brain.reply(applicationContext, message, file)
             runOnUiThread {
                 reactor.setMode(WakeWordService.STATE_STANDBY)
                 if (!isDestroyed) Voices.apply(this, tts, Brain.agent.name)
-                if (!isDestroyed) tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat")
+                if (!isDestroyed) {
+                    val phone = { tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat"); Unit }
+                    if (Providers.voiceReady(this)) Providers.speak(this, answer, {}, phone) else phone()
+                }
             }
         }.start()
     }
@@ -1142,6 +1146,7 @@ class ChatActivity : Activity() {
             return
         }
         tts?.stop()
+        Providers.stop()
         startForegroundService(Intent(this, WakeWordService::class.java).setAction(action))
         if (action == WakeWordService.ACTION_TALK) {
             pendingVoiceUi = false

@@ -97,6 +97,10 @@
             android:launchMode="singleTop" />
 
         <activity
+            android:name=".KeysActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MissionsActivity"
             android:exported="false" />
 

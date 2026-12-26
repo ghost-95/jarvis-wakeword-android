@@ -557,6 +557,9 @@ class HudActivity : Activity() {
             add(panel("$title:  ${if (on) "ON" else "OFF"}", "Tap to switch", if (on) HudDesign.GREEN else HudDesign.MUTED) {
                 change(!on); render()
             }, 6)
+        add(panel("＋ Add API keys", "Voice, coding brain, images, share prices, automation", HudDesign.PURPLE) {
+            screen(KeysActivity::class.java)
+        })
         toggle("Autopilot", Autopilot.on(this)) { Autopilot.set(this, it) }
         fun flag(title: String, key: String, fallback: Boolean) =
             toggle(title, prefs.getBoolean(key, fallback)) { prefs.edit().putBoolean(key, it).apply() }

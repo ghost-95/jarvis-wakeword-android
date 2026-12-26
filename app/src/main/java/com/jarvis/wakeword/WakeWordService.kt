@@ -202,6 +202,7 @@ class WakeWordService : Service() {
                     recognizer?.destroy()
                     recognizer = null
                     tts?.stop()
+                    Providers.stop()
                     detector?.stop()
                     waitForWakeWord()
                 }
@@ -322,6 +323,7 @@ class WakeWordService : Service() {
 
         afterSpeech = null
         tts?.stop()
+        Providers.stop()
 
         sendStatus(STATE_SPEAKING, "Yes?")
         say("Yes?") {
@@ -350,6 +352,7 @@ class WakeWordService : Service() {
 
         recognizer = null
         tts?.stop()
+        Providers.stop()
 
         sendStatus(STATE_LISTENING, "Interrupted. I'm listening.")
         listen()
@@ -372,6 +375,7 @@ class WakeWordService : Service() {
 
         recognizer = null
         tts?.stop()
+        Providers.stop()
 
         sendStatus(STATE_STOPPED, "Voice session stopped")
         stopSelf()
@@ -389,6 +393,14 @@ class WakeWordService : Service() {
 
         if (interruptible && Brain.prefs(this).getBoolean("talk_over", true)) bargeIn.start()
 
+        if (Providers.voiceReady(this) && text != "Yes?") {
+            Providers.speak(this, text, { finishedSpeaking(id) }) { if (id == utterance) phoneVoice(text, id) }
+            return
+        }
+        phoneVoice(text, id)
+    }
+
+    private fun phoneVoice(text: String, id: String) {
         val result = tts?.speak(
             text.take(3000),
             TextToSpeech.QUEUE_FLUSH,
@@ -679,6 +691,7 @@ class WakeWordService : Service() {
 
         recognizer = null
         tts?.stop()
+        Providers.stop()
         tts?.shutdown()
 
         bargeIn.stop()

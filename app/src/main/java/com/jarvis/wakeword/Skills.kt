@@ -51,6 +51,28 @@ object Skills {
             "^(?:please )?(?:$pattern)$", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         ).find(source)
 
+        // Optional services
+        match("(?:add |show |open )?(?:my )?api keys?")?.let {
+            if (!ChatActivity.visible && !HudActivity.visible) return "SECURITY" to "Open JARVIS first, then say: api keys."
+            context.startActivity(Intent(context, KeysActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return "SECURITY" to "Opening your keys."
+        }
+        match("(?:quote|stock price|share price)(?: of| for)? ([A-Za-z0-9.&-]{1,20})")?.let {
+            return "SCOUT" to Providers.quote(context, it.groupValues[1])
+        }
+        match("automate\\s*:\\s*(.+)", text)?.let {
+            if (!Providers.hookReady(context)) return "DEVICE" to "Add your webhook first. Say: api keys."
+            store(context).edit().putString("hook_text", it.groupValues[1].take(2000))
+                .putLong("hook_at", System.currentTimeMillis()).apply()
+            return "DEVICE" to "I will send exactly this to your automation:\n${it.groupValues[1].take(2000)}\n\nSay: send automation."
+        }
+        match("send (?:the )?automation")?.let {
+            val waiting = store(context).getString("hook_text", "").orEmpty()
+            val fresh = System.currentTimeMillis() - store(context).getLong("hook_at", 0) < 120_000
+            store(context).edit().remove("hook_text").apply()
+            return "DEVICE" to if (waiting.isEmpty() || !fresh) "Nothing is waiting. Say: automate: your message"
+            else Providers.send(context, waiting)
+        }
         // 1 and 2: alerts
         match("track (?:stock|company) (.+)")?.let { return "SCOUT" to track(context, "stocks", it.groupValues[1].uppercase(), MAX_STOCKS) }
         match("track (?:topic|news) (?:on |about )?(.+)")?.let { return "SCOUT" to track(context, "topics", it.groupValues[1], MAX_TOPICS) }

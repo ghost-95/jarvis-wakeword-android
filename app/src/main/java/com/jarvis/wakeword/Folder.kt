@@ -59,17 +59,24 @@ object Folder {
             Regex("^(please )?(generate|create|make|draw) (an? )?(image|picture) (of )?", RegexOption.IGNORE_CASE), ""
         ).take(500)
         return runCatching {
-            val connection = URL(
-                "https://image.pollinations.ai/prompt/${Uri.encode(subject)}?width=1024&height=1024&safe=true"
-            ).openConnection() as HttpURLConnection
-            connection.connectTimeout = 30000
-            connection.readTimeout = 120000
-            val code = connection.responseCode
-            val type = connection.contentType.orEmpty().substringBefore(';')
-            if (code != 200 || !type.startsWith("image/")) {
-                return "The free image service is busy or has changed (error $code). Try again shortly."
+            val bytes: ByteArray
+            val type: String
+            if (Providers.imageReady(context)) {
+                bytes = Providers.image(context, subject)
+                type = "image/jpeg"
+            } else {
+                val connection = URL(
+                    "https://image.pollinations.ai/prompt/${Uri.encode(subject)}?width=1024&height=1024&safe=true"
+                ).openConnection() as HttpURLConnection
+                connection.connectTimeout = 30000
+                connection.readTimeout = 120000
+                val code = connection.responseCode
+                type = connection.contentType.orEmpty().substringBefore(';')
+                if (code != 200 || !type.startsWith("image/")) {
+                    return "The free image service is busy or has changed (error $code). Try again shortly."
+                }
+                bytes = connection.inputStream.use { it.readBytes() }
             }
-            val bytes = connection.inputStream.use { it.readBytes() }
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME,
                     "jarvis-art-${System.currentTimeMillis()}.${if ("png" in type) "png" else "jpg"}")
