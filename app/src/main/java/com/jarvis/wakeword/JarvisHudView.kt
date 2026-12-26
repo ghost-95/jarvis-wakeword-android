@@ -42,7 +42,7 @@ class OrbitalHudCanvas @JvmOverloads constructor(
             invalidate()
         }
 
-    var nodes: List<String> = listOf("CORE", "RESEARCH", "PLAN", "CODE", "FINANCE", "SEC")
+    var nodes: List<String> = listOf("CORE", "PLAN", "CODE", "FINANCE", "SEC", "SCOUT")
         set(value) {
             field = value
             invalidate()
@@ -185,7 +185,7 @@ class JarvisHudLayout(
         addView(scroll)
         addView(buildPromptDock(), LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-        selectTab(JarvisTab.HOME)
+        selectTab(JarvisTab.VORTEX)
     }
 
     private fun buildHeader(): LinearLayout = LinearLayout(context).apply {
