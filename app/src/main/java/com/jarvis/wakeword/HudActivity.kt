@@ -204,12 +204,12 @@ class HudActivity : Activity() {
     }
 
     private fun active(missions: List<JSONObject>) =
-        missions.filter { it.optString("status") in listOf("PENDING", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL") }
+        missions.filter { it.optString("status") in listOf("PENDING", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL", Missions.ASK) }
 
     private fun reminders() = JSONArray(Brain.prefs(this).getString("reminders", "[]")).length()
 
     private fun signature() = "$tab $busy ${Missions.all(this)} ${Autopilot.events(this).lastOrNull()} " +
-        "${Autopilot.on(this)} ${Graph.links(this).size}"
+        "${Autopilot.on(this)} ${Graph.links(this).size} ${Team.pending(this)} ${Team.agents(this).size}"
 
     // ---------- building blocks ----------
 
@@ -280,6 +280,24 @@ class HudActivity : Activity() {
             "${task.optString("status")}  $done/${steps.length()}\n$lines") { screen(MissionsActivity::class.java) })
     }
 
+    private fun ideas() {
+        Team.pending(this).lastOrNull()?.let { idea ->
+            val id = idea.optLong("id")
+            add(panel("✦ NEW IDEA", Team.describe(idea), HudDesign.PURPLE))
+            fun answer(yes: Boolean) { val said = Team.decide(this, id, yes); render(); show("Team", said) }
+            chips("Approve" to { answer(true) }, "Reject" to { answer(false) })
+        }
+    }
+
+    private fun permission() {
+        ideas()
+        val task = Missions.needingPermission(this) ?: return
+        val ticket = Missions.ticket(task)
+        val id = task.getLong("id")
+        add(panel("⚠ ALLOW THIS TASK?", "${task.optString("goal")}\n\n${Missions.plan(task)}", HudDesign.AMBER))
+        chips("Allow" to { Missions.allow(this, id, ticket); render() }, "Deny" to { Missions.deny(this, id); render() })
+    }
+
     private fun approval(missions: List<JSONObject>) {
         val waiting = missions.firstOrNull { it.optString("status") == "WAITING_FOR_APPROVAL" } ?: return
         add(panel("⚠ APPROVAL REQUEST", "${waiting.optString("goal").take(120)}\nTap to read the exact text, then approve or reject.",
@@ -338,6 +356,7 @@ class HudActivity : Activity() {
             node("➚", "EXECUTION", "", HudDesign.GREEN) { open("VORTEX") },
             node("⛨", "SECURITY", "", HudDesign.RED) { open("SECURITY") }
         ))
+        permission()
         add(panel("Hello Sir.", if (active(missions).isEmpty()) "Awaiting your directive." else "Working on your missions."), 4)
         pair(panel("${active(missions).size}", "ACTIVE MISSIONS") { open("MISSIONS") },
             panel("${reminders()}", "REMINDERS", HudDesign.BLUE) { command("show my reminders") })
@@ -366,6 +385,11 @@ class HudActivity : Activity() {
             node("⌕", "RESEARCH", state("RESEARCH"), HudDesign.GREEN) { open("SEARCH") }
         ), height = 380)
         hero?.busy = running != null
+        permission()
+        add(panel("Team (${Team.agents(this).size} new)", Team.agents(this).joinToString("\n") {
+            "${it.optString("name")}: ${it.optString("job").take(80)}"
+        }.ifEmpty { "No new agents yet." }, HudDesign.PURPLE))
+        chips("Find improvements" to { command("find improvements") })
         pipeline(running ?: missions.lastOrNull())
         pair(panel("${active(missions).size}", "ACTIVE TASKS") { open("MISSIONS") },
             panel("${missions.count { it.optString("status") == "WAITING_FOR_APPROVAL" } + Autopilot.proposals(this).size}",
@@ -403,6 +427,7 @@ class HudActivity : Activity() {
             val color = when (state) { "DONE" -> HudDesign.GREEN; "RUNNING" -> HudDesign.CYAN; "FAILED" -> HudDesign.RED; else -> HudDesign.MUTED }
             node(if (state == "DONE") "✓" else "●", name, state, color) { screen(MissionsActivity::class.java) }
         }, task?.optString("status") ?: "IDLE", 320)
+        permission()
         pipeline(task)
         approval(missions)
         chips("Mission board" to { screen(MissionsActivity::class.java) },

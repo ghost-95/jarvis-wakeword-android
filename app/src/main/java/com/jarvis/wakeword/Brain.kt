@@ -217,7 +217,7 @@ Follow the preferences in the saved memories."""
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
+                Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
@@ -244,12 +244,24 @@ Follow the preferences in the saved memories."""
                     background(context)
                 file == null && spoken in listOf("missions", "show missions", "open missions", "autonomous tasks") ->
                     openInApp(context, "@missions", "PLANNER", "Opening your missions.")
-                file == null && Regex("^(?:(?:hey |ok )?jarvis[, ]+)?(?:(?:start a |new )?mission)[:, ]+(?:to )?(.+)", RegexOption.IGNORE_CASE)
+                file == null && Regex("^(?:(?:hey |ok )?jarvis[, ]+)?(?:(?:(?:start a |new )?mission)[:, ]+|task: *)(?:to )?(.+)", RegexOption.IGNORE_CASE)
                     .find(message.trim()) != null -> {
                     use("PLANNER")
-                    val goal = Regex("mission[:, ]+(?:to )?(.+)", RegexOption.IGNORE_CASE).find(message.trim())!!.groupValues[1]
+                    val goal = Regex("(?:mission[:, ]+|task: *)(?:to )?(.+)", RegexOption.IGNORE_CASE).find(message.trim())!!.groupValues[1]
                     Missions.create(context, goal)
-                    "Mission started. Say: show missions."
+                    "I am planning it. I will ask your permission before running it."
+                }
+                file == null && Regex("^(allow|approve|run|deny|reject) (the )?(mission|task)$").matches(spoken) -> {
+                    use("PLANNER")
+                    val task = Missions.needingPermission(context)
+                    val yes = !spoken.startsWith("deny") && !spoken.startsWith("reject")
+                    when {
+                        task == null -> "No task is waiting for permission."
+                        !yes -> { Missions.deny(context, task.getLong("id")); "Denied. I will not run it." }
+                        Missions.allow(context, task.getLong("id"), Missions.ticket(task)) ->
+                            "Running: ${task.optString("goal").take(100)}. I will tell you the result."
+                        else -> "That task changed. Say: show missions."
+                    }
                 }
                 file == null && spoken in listOf("vortex", "show vortex", "open vortex", "command center", "command centre") ->
                     openInApp(context, "@vortex", "CORE", "Opening the Vortex.")

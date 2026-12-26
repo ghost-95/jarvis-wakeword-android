@@ -127,6 +127,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".TeamDecision"
+            android:exported="false" />
+
+        <receiver
+            android:name=".MissionDecision"
+            android:exported="false" />
+
         <service
             android:name=".MissionService"
             android:exported="false"

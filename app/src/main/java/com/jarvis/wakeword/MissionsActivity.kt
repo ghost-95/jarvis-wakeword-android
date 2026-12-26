@@ -185,7 +185,7 @@ class MissionsActivity : Activity() {
         val accent = when (status) {
             "COMPLETED" -> HudDesign.GREEN
             "FAILED", "CANCELLED" -> HudDesign.RED
-            "WAITING_FOR_APPROVAL" -> HudDesign.AMBER
+            "WAITING_FOR_APPROVAL", Missions.ASK -> HudDesign.AMBER
             else -> HudDesign.CYAN
         }
 
@@ -298,6 +298,17 @@ class MissionsActivity : Activity() {
         }
 
         card.addView(controls)
+
+        if (status == Missions.ASK) {
+            val ticket = Missions.ticket(task)
+            card.addView(HudDesign.text(this, "ALLOW THIS PLAN?\n${Missions.plan(task)}", 12f, HudDesign.AMBER)
+                .apply { setPadding(0, dp(12), 0, dp(8)) })
+            card.addView(action("ALLOW AND RUN", HudDesign.GREEN) {
+                Missions.allow(this@MissionsActivity, id, ticket)
+            })
+            card.addView(HudDesign.spacer(this, 7))
+            card.addView(action("DENY", HudDesign.RED) { Missions.deny(this@MissionsActivity, id) })
+        }
 
         if (status == "WAITING_FOR_APPROVAL") {
             card.addView(HudDesign.text(

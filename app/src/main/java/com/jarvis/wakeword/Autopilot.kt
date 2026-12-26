@@ -173,6 +173,7 @@ object Autopilot {
                     note(context, "COMMIT  sent a watchlist alert")
                 }
             }
+            if (online(context)) Team.scout(context, false)
             improve(context)
             newMission(context)
         } catch (e: Exception) {
@@ -203,7 +204,7 @@ object Autopilot {
         val goal = goal(context)
         if (goal.isEmpty()) return
         val missions = Missions.all(context)
-        if (missions.any { it.optString("status") in listOf("PENDING", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL") }) return
+        if (missions.any { it.optString("status") in listOf("PENDING", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL", Missions.ASK) }) return
         val day = 86_400_000L
         val own = missions.count { it.optBoolean("auto") && System.currentTimeMillis() - it.optLong("id") < day }
         if (own >= MISSIONS_PER_DAY) return
