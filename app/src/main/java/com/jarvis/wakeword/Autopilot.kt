@@ -166,6 +166,13 @@ object Autopilot {
                 tell(context, 73, "JARVIS daily check",
                     "Battery $battery%, $free GB free, $waiting waiting for approval.")
             }
+            if (online(context)) {
+                val news = Skills.checkWatches(context, false)
+                if (news.isNotEmpty()) {
+                    Notify.show(context, 74, "New on your watchlist", news)
+                    note(context, "COMMIT  sent a watchlist alert")
+                }
+            }
             improve(context)
             newMission(context)
         } catch (e: Exception) {

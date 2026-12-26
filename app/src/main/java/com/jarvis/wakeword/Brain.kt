@@ -217,7 +217,7 @@ Follow the preferences in the saved memories."""
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
+                Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
@@ -292,6 +292,11 @@ Follow the preferences in the saved memories."""
                     val done = routine.joinToString("\n") { reply(context, it) }
                     use("PLANNER")
                     done
+                }
+                file != null && plain.startsWith("save to library") -> {
+                    use("FILES")
+                    val text = file.text ?: gemini(context, "Write out all the text of this document, nothing else.", file)
+                    Skills.add(context, file.name, text)
                 }
                 file != null && plain == "restore backup" ->
                     More.restore(context, file.text.orEmpty()).by("FILES")

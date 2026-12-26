@@ -53,7 +53,7 @@ object Daily {
             all.put(JSONObject().put("day", day()).put("amount", it.groupValues[1].toLong())
                 .put("note", it.groupValues[2].lowercase()))
             save(context, "spending", all)
-            return "BUSINESS" to "Noted ₹${it.groupValues[1]} on ${it.groupValues[2]}."
+            return "BUSINESS" to "Noted ₹${it.groupValues[1]} on ${it.groupValues[2]}." + Skills.warning(context)
         }
         match("(?:show )?my spending")?.let {
             val all = list(context, "spending")

@@ -32,7 +32,7 @@ class HudActivity : Activity() {
     companion object {
         var visible = false
         private val TABS = listOf("HOME", "VORTEX", "VOICE", "MISSIONS", "FINANCE", "GRAPH",
-            "MEMORY", "SEARCH", "SECURITY", "SETTINGS", "CODE LAB")
+            "MEMORY", "SEARCH", "SECURITY", "SETTINGS", "CODE LAB", "SKILLS")
     }
 
     private var tab = "HOME"
@@ -197,6 +197,7 @@ class HudActivity : Activity() {
             "SEARCH" -> command(if (words.startsWith("search ", true)) words else "search $words")
             "CODE LAB" -> command(words) {
                 Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\n$words")
+                    .lines().filterNot { it.trim().startsWith("```") }.joinToString("\n")
             }
             else -> command(words)
         }
@@ -320,6 +321,7 @@ class HudActivity : Activity() {
             "SEARCH" -> searchScreen()
             "SECURITY" -> securityScreen(missions)
             "SETTINGS" -> settingsScreen()
+            "SKILLS" -> skillsScreen()
             else -> codeScreen()
         }
         result()
@@ -540,6 +542,34 @@ class HudActivity : Activity() {
         flag("Open this HUD at start", "hud_home", true)
         chips("System check" to { command("run diagnostics") }, "Background check" to { command("background check") },
             "Voice log" to { command("voice log") })
+    }
+
+    /** Fills the input bar so you only type the missing part. */
+    private fun fill(start: String) {
+        input.setText(start)
+        input.setSelection(start.length)
+        input.requestFocus()
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(input, 0)
+    }
+
+    private fun skillsScreen() {
+        subtitle.text = "SKILLS · 10 NEW ABILITIES"
+        add(panel("Tap a card", "Cards ending in … fill the bar below; finish the line and press send."), 0)
+        pair(panel("Track a stock…", "New SEC filing alerts") { fill("track stock ") },
+            panel("Track a topic…", "New headline alerts", HudDesign.BLUE) { fill("track topic ") })
+        pair(panel("Library (${Skills.libraryCount(this)})", "Show saved documents", HudDesign.PURPLE) { command("my library") },
+            panel("Ask library…", "Answers from your documents", HudDesign.PURPLE) { fill("ask library ") })
+        pair(panel("Study…", "Makes flashcards", HudDesign.GREEN) { fill("study ") },
+            panel("Quiz me", "${Skills.cardCount(this)} cards saved", HudDesign.GREEN) { command("quiz me") })
+        pair(panel("Focus 25", "Timer with alert", HudDesign.AMBER) { command("focus 25") },
+            panel("Budget", "Month's spending", HudDesign.AMBER) { command("my budget") })
+        pair(panel("Phone vitals", "Heat, RAM, storage") { command("vitals") },
+            panel("Translate…", "Any language", HudDesign.BLUE) { fill("translate to hindi: ") })
+        pair(panel("Self-test", "What works, what fails", HudDesign.RED) { command("self test") },
+            panel("Review my day", "Missions, focus, money", HudDesign.GREEN) { command("review my day") })
+        chips("Show answer" to { command("show answer") }, "Got it" to { command("got it") },
+            "Missed it" to { command("missed it") }, "Watchlist" to { command("my watchlist") },
+            "Check now" to { command("check watchlist") }, "Stop focus" to { command("stop focus") })
     }
 
     private fun codeScreen() {
