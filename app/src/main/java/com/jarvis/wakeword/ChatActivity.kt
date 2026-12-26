@@ -942,11 +942,6 @@ class ChatActivity : Activity() {
         firstRun()
         showCrash()
         if (savedInstanceState == null) runAction(intent)
-        // Keep the boot screen visible before opening the HUD.
-        if (savedInstanceState == null && intent.action == Intent.ACTION_MAIN && intent.getStringExtra("action") == null &&
-            Brain.prefs(this).getBoolean("hud_home", true) &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        ) window.decorView.postDelayed({ startActivity(Intent(this, HudActivity::class.java)) }, 6500L)
 
         val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)

@@ -2,37 +2,41 @@ package com.jarvis.wakeword
 
 import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Typeface
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Calendar
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 object BootExperience {
-    private val cyan = Color.rgb(70, 220, 255)
-    private val muted = Color.rgb(145, 175, 195)
-    private val background = Color.rgb(5, 12, 22)
+
+    private const val BG = 0xFF05090E.toInt()
+    private const val CYAN = 0xFF55DFFF.toInt()
+    private const val BLUE = 0xFF168DCE.toInt()
 
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
 
     private fun greeting(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return when (hour) {
+        return when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
             in 5..11 -> "Good morning, Sir."
             in 12..16 -> "Good afternoon, Sir."
             in 17..21 -> "Good evening, Sir."
@@ -43,137 +47,175 @@ object BootExperience {
     fun show(context: Context, tts: TextToSpeech?) {
         val dialog = Dialog(context, android.R.style.Theme_Material_NoActionBar)
         dialog.setCancelable(false)
+        dialog.setCanceledOnTouchOutside(false)
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(context, 22), dp(context, 18), dp(context, 22), dp(context, 18))
-            setBackground(background)
+            gravity = Gravity.CENTER
+            setBackgroundColor(BG)
+            setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
         }
 
+        val reactorSize = minOf(
+            dp(context, 250),
+            (context.resources.displayMetrics.widthPixels * 0.82f).toInt()
+        )
+
         val reactor = ReactorView(context)
-        root.addView(reactor, LinearLayout.LayoutParams(
-            dp(context, 210), dp(context, 210)
-        ).apply { gravity = Gravity.CENTER })
+        root.addView(
+            reactor,
+            LinearLayout.LayoutParams(reactorSize, reactorSize).apply {
+                gravity = Gravity.CENTER
+            }
+        )
 
         val hello = TextView(context).apply {
             text = greeting()
-            textSize = 23f
+            textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setPadding(0, dp(context, 8), 0, dp(context, 5))
+            letterSpacing = 0.025f
+            typeface = android.graphics.Typeface.create(
+                "sans-serif-medium",
+                android.graphics.Typeface.NORMAL
+            )
+            setPadding(0, dp(context, 24), 0, 0)
         }
         root.addView(hello)
 
-        val subtitle = TextView(context).apply {
-            text = "J.A.R.V.I.S.  ·  SYSTEM INITIALIZATION"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            letterSpacing = 0.18f
-            setTextColor(cyan)
-            setPadding(0, 0, 0, dp(context, 14))
+        fun enterDashboard() {
+            if (!dialog.isShowing) return
+            dialog.dismiss()
+            runCatching {
+                context.startActivity(Intent(context, HudActivity::class.java))
+            }
         }
-        root.addView(subtitle)
 
-        val checksTitle = TextView(context).apply {
-            text = "SYSTEM DIAGNOSTICS"
-            textSize = 12f
-            letterSpacing = 0.12f
-            setTextColor(cyan)
-            setPadding(0, dp(context, 8), 0, dp(context, 8))
-        }
-        root.addView(checksTitle)
-
-        val checksBox = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8))
-            setBackgroundColor(Color.rgb(10, 23, 36))
-        }
-        root.addView(checksBox, LinearLayout.LayoutParams(
-            -1, 0, 1f
-        ))
-
-        val agents = TextView(context).apply {
-            text = "REGISTERED AGENTS  ·  ${Agents.all.size}\n" +
-                Agents.all.joinToString("   ·   ") { it.name }
-            textSize = 10f
-            gravity = Gravity.CENTER
-            setTextColor(muted)
-            setPadding(0, dp(context, 12), 0, dp(context, 10))
-        }
-        root.addView(agents)
-
-        val continueButton = Button(context).apply {
-            text = "CONTINUE"
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(12, 105, 140))
-            setOnClickListener { dialog.dismiss() }
-        }
-        root.addView(continueButton, LinearLayout.LayoutParams(
-            -1, dp(context, 50)
-        ))
+        // Only a deliberate screen tap dismisses the boot experience.
+        root.setOnClickListener { enterDashboard() }
+        reactor.setOnClickListener { enterDashboard() }
+        hello.setOnClickListener { enterDashboard() }
 
         dialog.setContentView(root)
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
-            setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT)
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
             addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+
         dialog.show()
-        dialog.window?.setLayout(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT
-        )
-
-        val tone = runCatching {
-            ToneGenerator(AudioManager.STREAM_MUSIC, 55)
-        }.getOrNull()
-        tone?.startTone(ToneGenerator.TONE_PROP_ACK, 260)
-        Handler(Looper.getMainLooper()).postDelayed({
-            runCatching { tone?.release() }
-        }, 400)
-
-        val spoken = greeting()
-        runCatching {
-            tts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "jarvis_boot_greeting")
+        dialog.window?.apply {
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT
+            )
+            decorView.systemUiVisibility =
+                (View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
         }
 
-        val results = runCatching { Agents.checks(context) }.getOrDefault(emptyList())
-        if (results.isEmpty()) {
-            checksBox.addView(TextView(context).apply {
-                text = "Diagnostics unavailable."
-                setTextColor(Color.YELLOW)
-                textSize = 13f
-            })
-        } else {
-            results.forEach { (name, passed) ->
-                checksBox.addView(TextView(context).apply {
-                    text = "${if (passed) "✓" else "!"}   $name  —  ${if (passed) "READY" else "NEEDS ATTENTION"}"
-                    textSize = 12f
-                    setTextColor(if (passed) Color.rgb(95, 230, 170) else Color.rgb(255, 190, 90))
-                    setPadding(0, dp(context, 5), 0, dp(context, 5))
-                })
+        playStartupSound()
+
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (dialog.isShowing) {
+                runCatching {
+                    tts?.speak(
+                        greeting(),
+                        TextToSpeech.QUEUE_ADD,
+                        null,
+                        "jarvis_boot_greeting"
+                    )
+                }
             }
-            val passed = results.count { it.second }
-            checksBox.addView(TextView(context).apply {
-                text = "$passed / ${results.size} checks passed"
-                textSize = 12f
-                setTextColor(cyan)
-                setPadding(0, dp(context, 9), 0, dp(context, 3))
-            })
+        }, 1600L)
+    }
+
+    /**
+     * Original synthesized reactor-style startup sound.
+     * No external audio file or movie recording required.
+     */
+    private fun playStartupSound() {
+        runCatching {
+            val sampleRate = 44100
+            val duration = 2.4
+            val count = (sampleRate * duration).toInt()
+            val samples = ShortArray(count)
+
+            for (i in 0 until count) {
+                val t = i.toDouble() / sampleRate
+                val progress = t / duration
+
+                val frequency = 48.0 + 90.0 * progress
+                val phase = 2.0 * PI * (
+                    48.0 * t + 45.0 * t * t / duration
+                )
+
+                val pulse = 0.72 + 0.28 * sin(2.0 * PI * 2.2 * t)
+                val attack = (progress / 0.10).coerceIn(0.0, 1.0)
+                val release = ((1.0 - progress) / 0.20).coerceIn(0.0, 1.0)
+                val envelope = attack * release
+
+                val mechanical =
+                    sin(phase) * 0.48 +
+                    sin(phase * 2.01) * 0.20 +
+                    sin(phase * 3.02) * 0.10 +
+                    sin(2.0 * PI * 720.0 * t) * 0.045
+
+                val value = mechanical * pulse * envelope * 0.72
+                samples[i] = (value * Short.MAX_VALUE)
+                    .toInt()
+                    .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    .toShort()
+            }
+
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(format)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(samples.size * 2)
+                .build()
+
+            track.write(samples, 0, samples.size)
+            track.play()
+
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching {
+                    track.stop()
+                    track.release()
+                }
+            }, 2800L)
         }
     }
 
     private class ReactorView(context: Context) : View(context) {
+
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
         private var angle = 0f
+        private var pulse = 0f
+
         private val handler = Handler(Looper.getMainLooper())
-        private val tick = object : Runnable {
+
+        private val animation = object : Runnable {
             override fun run() {
-                angle = (angle + 2.2f) % 360f
+                angle = (angle + 1.8f) % 360f
+                pulse += 0.045f
                 invalidate()
                 handler.postDelayed(this, 16L)
             }
@@ -181,56 +223,174 @@ object BootExperience {
 
         init {
             setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            handler.post(tick)
+            handler.post(animation)
+        }
+
+        private fun circle(
+            canvas: Canvas,
+            cx: Float,
+            cy: Float,
+            radius: Float,
+            color: Int,
+            width: Float
+        ) {
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = width
+            paint.color = color
+            paint.clearShadowLayer()
+            canvas.drawCircle(cx, cy, radius, paint)
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
+
             val cx = width / 2f
             val cy = height / 2f
-            val radius = minOf(width, height) * 0.39f
+            val r = minOf(width, height) * 0.46f
+            val glow = (0.65f + 0.35f * sin(pulse)).coerceIn(0.3f, 1f)
 
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2.2f
-            paint.color = Color.argb(90, 70, 220, 255)
-            canvas.drawCircle(cx, cy, radius, paint)
+            // Outer energy glow.
+            paint.style = Paint.Style.FILL
+            paint.color = Color.TRANSPARENT
+            paint.setShadowLayer(r * 0.16f, 0f, 0f, CYAN)
+            canvas.drawCircle(cx, cy, r * 0.78f, paint)
+            paint.clearShadowLayer()
 
+            // Outer machined housing.
+            circle(canvas, cx, cy, r * 0.96f, 0xFF657987.toInt(), r * 0.045f)
+            circle(canvas, cx, cy, r * 0.89f, 0xFF263B49.toInt(), r * 0.025f)
+            circle(canvas, cx, cy, r * 0.82f, 0xFF8295A0.toInt(), r * 0.012f)
+
+            // Fixed outer radial markings.
+            for (i in 0 until 36) {
+                val a = Math.toRadians(i * 10.0)
+                val long = i % 3 == 0
+                val inner = if (long) 0.83f else 0.86f
+                val outer = if (long) 0.94f else 0.91f
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = if (long) r * 0.018f else r * 0.009f
+                paint.color = if (long) CYAN else 0xFF728995.toInt()
+
+                canvas.drawLine(
+                    cx + cos(a).toFloat() * r * inner,
+                    cy + sin(a).toFloat() * r * inner,
+                    cx + cos(a).toFloat() * r * outer,
+                    cy + sin(a).toFloat() * r * outer,
+                    paint
+                )
+            }
+
+            // Rotating turbine assembly.
             canvas.save()
             canvas.rotate(angle, cx, cy)
-            paint.strokeWidth = 4f
-            paint.color = cyan
-            canvas.drawArc(cx - radius * 0.88f, cy - radius * 0.88f,
-                cx + radius * 0.88f, cy + radius * 0.88f,
-                25f, 105f, false, paint)
-            paint.strokeWidth = 2f
-            canvas.drawArc(cx - radius * 0.72f, cy - radius * 0.72f,
-                cx + radius * 0.72f, cy + radius * 0.72f,
-                190f, 125f, false, paint)
+
+            circle(canvas, cx, cy, r * 0.75f, 0xFF9BAAB1.toInt(), r * 0.025f)
+            circle(canvas, cx, cy, r * 0.67f, CYAN, r * 0.012f)
+
+            for (i in 0 until 12) {
+                val a = Math.toRadians(i * 30.0)
+                val a2 = Math.toRadians(i * 30.0 + 13.0)
+
+                val path = Path().apply {
+                    moveTo(
+                        cx + cos(a).toFloat() * r * 0.28f,
+                        cy + sin(a).toFloat() * r * 0.28f
+                    )
+                    lineTo(
+                        cx + cos(a).toFloat() * r * 0.66f,
+                        cy + sin(a).toFloat() * r * 0.66f
+                    )
+                    lineTo(
+                        cx + cos(a2).toFloat() * r * 0.59f,
+                        cy + sin(a2).toFloat() * r * 0.59f
+                    )
+                    close()
+                }
+
+                paint.style = Paint.Style.FILL
+                paint.color = if (i % 2 == 0) {
+                    0xFF526B79.toInt()
+                } else {
+                    0xFF263E4C.toInt()
+                }
+                canvas.drawPath(path, paint)
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = r * 0.009f
+                paint.color = 0xFF9CB5C1.toInt()
+                canvas.drawPath(path, paint)
+            }
+
+            // Rotating energy arcs.
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = r * 0.035f
+            paint.color = CYAN
+            paint.setShadowLayer(r * 0.09f, 0f, 0f, BLUE)
+
+            rect.set(
+                cx - r * 0.59f, cy - r * 0.59f,
+                cx + r * 0.59f, cy + r * 0.59f
+            )
+            canvas.drawArc(rect, 20f, 100f, false, paint)
+            canvas.drawArc(rect, 200f, 100f, false, paint)
+            paint.clearShadowLayer()
+
             canvas.restore()
 
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(18, 80, 110)
-            canvas.drawCircle(cx, cy, radius * 0.48f, paint)
-            paint.color = cyan
-            canvas.drawCircle(cx, cy, radius * 0.22f, paint)
-            paint.color = Color.WHITE
-            canvas.drawCircle(cx, cy, radius * 0.09f, paint)
+            // Inner reactor chamber.
+            circle(canvas, cx, cy, r * 0.43f, 0xFFB5C6CD.toInt(), r * 0.035f)
+            circle(canvas, cx, cy, r * 0.36f, CYAN, r * 0.018f)
 
-            paint.color = cyan
-            paint.strokeWidth = 2f
-            paint.style = Paint.Style.STROKE
+            // Bright central energy core.
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(
+                cx, cy, r * 0.34f,
+                intArrayOf(
+                    Color.WHITE,
+                    0xFFB9F5FF.toInt(),
+                    CYAN,
+                    0xFF126AAB.toInt(),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.22f, 0.48f, 0.76f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            paint.setShadowLayer(r * 0.15f * glow, 0f, 0f, CYAN)
+            canvas.drawCircle(cx, cy, r * 0.34f, paint)
+            paint.shader = null
+            paint.clearShadowLayer()
+
+            // Central illuminated lens.
+            paint.color = Color.WHITE
+            canvas.drawCircle(cx, cy, r * 0.105f, paint)
+
+            paint.color = 0xFFB8F6FF.toInt()
+            canvas.drawCircle(cx, cy, r * 0.17f, paint.apply {
+                alpha = 90
+            })
+            paint.alpha = 255
+
+            // Metal fastening bolts.
             for (i in 0 until 8) {
-                val a = Math.toRadians((angle + i * 45.0))
-                val x1 = cx + cos(a).toFloat() * radius * 0.93f
-                val y1 = cy + sin(a).toFloat() * radius * 0.93f
-                val x2 = cx + cos(a).toFloat() * radius * 1.05f
-                val y2 = cy + sin(a).toFloat() * radius * 1.05f
-                canvas.drawLine(x1, y1, x2, y2, paint)
+                val a = Math.toRadians(i * 45.0 + 22.5)
+                val bx = cx + cos(a).toFloat() * r * 0.91f
+                val by = cy + sin(a).toFloat() * r * 0.91f
+
+                paint.style = Paint.Style.FILL
+                paint.color = 0xFF9EADB5.toInt()
+                canvas.drawCircle(bx, by, r * 0.027f, paint)
+
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = r * 0.008f
+                paint.color = 0xFF263B46.toInt()
+                canvas.drawCircle(bx, by, r * 0.027f, paint)
             }
         }
 
         override fun onDetachedFromWindow() {
-            handler.removeCallbacks(tick)
+            handler.removeCallbacks(animation)
             super.onDetachedFromWindow()
         }
     }
