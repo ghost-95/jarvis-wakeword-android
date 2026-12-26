@@ -48,7 +48,7 @@ object BootExperience {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(context, 22), dp(context, 18), dp(context, 22), dp(context, 18))
-            setBackgroundColor(background)
+            setBackground(background)
         }
 
         val reactor = ReactorView(context)
