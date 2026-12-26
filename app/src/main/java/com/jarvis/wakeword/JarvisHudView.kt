@@ -23,16 +23,11 @@ import kotlin.math.min
 import kotlin.math.sin
 
 enum class JarvisTab(val title: String, val subtitle: String, val accent: Int) {
-    HOME("HOME", "AUTONOMOUS ORCHESTRATION SYSTEM", 0xFF38D6FF.toInt()),
-    VORTEX("VORTEX", "AUTONOMOUS MULTI-AGENT ORCHESTRATION", 0xFF38D6FF.toInt()),
-    MISSION_HUB("MISSION HUB", "AUTONOMOUS EXECUTION HUB", 0xFF22C55E.toInt()),
-    FINANCIAL_INTEL("FINANCIAL INTEL", "SEC EDGAR & INSIDER NETWORK", 0xFFF5A623.toInt()),
-    MEMORY("MEMORY", "PERSISTENT COGNITIVE MEMORY BANK", 0xFFA855F7.toInt()),
-    KNOWLEDGE_GRAPH("KNOWLEDGE GRAPH", "ENTITY RELATIONSHIPS & DISCLOSURES", 0xFF38D6FF.toInt()),
-    VOICE_MODE("VOICE MODE", "REAL-TIME SPEECH HUB", 0xFF22C55E.toInt()),
-    CODE_LAB("CODE LAB", "AUTONOMOUS DEVELOPMENT LAB", 0xFFA855F7.toInt()),
-    SECURITY_GATE("SECURITY GATE", "RISK CLASSIFICATION & AUDIT", 0xFFEF4444.toInt()),
-    SETTINGS("SETTINGS", "SYSTEM SETTINGS & DIAGNOSTICS", 0xFF38D6FF.toInt())
+    VORTEX("VORTEX", "AUTONOMOUS MULTI-AGENT HUD", 0xFF38D6FF.toInt()),
+    VOICE_MODE("VOICE", "REAL-TIME SPEECH HUB", 0xFF22C55E.toInt()),
+    MISSION_HUB("MISSIONS", "EXECUTION & APPROVALS", 0xFFF5A623.toInt()),
+    MEMORY("MEMORY", "COGNITIVE BANK & GRAPH", 0xFFA855F7.toInt()),
+    SETTINGS("SETTINGS", "DIAGNOSTICS & ROUTING", 0xFF38D6FF.toInt())
 }
 
 class OrbitalHudCanvas @JvmOverloads constructor(
@@ -275,55 +270,30 @@ class JarvisHudLayout(
             btn.setBackgroundColor(if (active) tab.accent else 0xFF091421.toInt())
         }
         when (tab) {
-            JarvisTab.HOME -> {
-                orbCanvas.nodes = listOf("RESEARCH", "PLAN", "CODE", "FINANCE", "EXEC", "SEC")
-                cardTitle.text = "Hello Sir, autonomous systems operational."
-                cardBody.text = "02 Active Missions • 0 Reminders • ₹14,250 Index • 69% Battery"
-            }
             JarvisTab.VORTEX -> {
                 orbCanvas.nodes = listOf("CORE", "PLAN", "CODE", "FINANCE", "SEC", "SCOUT")
-                cardTitle.text = "SYS_STATUS: ACTIVE · 24/7"
-                cardBody.text = "Approval Queue: 1 Pending • Autonomous check passed"
-            }
-            JarvisTab.MISSION_HUB -> {
-                orbCanvas.nodes = listOf("PLAN", "RESEARCH", "STRATEGY", "VALIDATE", "LAUNCH")
-                cardTitle.text = "Mission #7108"
-                cardBody.text = "Research Agent running • Coding Agent idling • Awaiting approval"
-            }
-            JarvisTab.FINANCIAL_INTEL -> {
-                orbCanvas.nodes = listOf("10-Q", "BOARD", "SUBS", "FORM 4", "HOLDINGS")
-                cardTitle.text = "NVDA | NVIDIA CORP"
-                cardBody.text = "SEC EDGAR filing analyzer & insider transaction feed ready"
-            }
-            JarvisTab.MEMORY -> {
-                orbCanvas.nodes = listOf("EPISODIC", "PREFS", "RULES", "GRAPH")
-                cardTitle.text = "Persistent Cognitive Memory Bank"
-                cardBody.text = "User preferences, learned autopilot rules & context cache"
-            }
-            JarvisTab.KNOWLEDGE_GRAPH -> {
-                orbCanvas.nodes = listOf("FILINGS", "DIRECTORS", "SUPPLY", "INSIDERS", "PEERS")
-                cardTitle.text = "Entity Relationships & Disclosures"
-                cardBody.text = "Cross-entity executive overlap & SEC filing links"
+                cardTitle.text = "Autonomous systems operational"
+                cardBody.text = "24/7 loop active • 1 approval pending • Audio ducking ready"
             }
             JarvisTab.VOICE_MODE -> {
                 orbCanvas.nodes = listOf("MIC", "LOCK", "DUCK", "TTS")
                 cardTitle.text = "CORE · LISTENING"
-                cardBody.text = "Background audio focus recovery & talk-over active"
+                cardBody.text = "Wake-word armed • Background AudioFocus recovery active"
             }
-            JarvisTab.CODE_LAB -> {
-                orbCanvas.nodes = listOf("BUILD", "TESTS", "LINT", "DIFF")
-                cardTitle.text = "Autopilot.kt • Kotlin"
-                cardBody.text = "Sandboxed verification & static analysis gate ready"
-            }
-            JarvisTab.SECURITY_GATE -> {
-                orbCanvas.nodes = listOf("LOW", "MED", "HIGH", "AUDIT")
-                cardTitle.text = "Risk Gateway: Operational"
+            JarvisTab.MISSION_HUB -> {
+                orbCanvas.nodes = listOf("PLAN", "RESEARCH", "APPROVE", "EXEC")
+                cardTitle.text = "Mission Queue & Risk Gate"
                 cardBody.text = "Low: auto • Medium: confirm • High: explicit approval"
+            }
+            JarvisTab.MEMORY -> {
+                orbCanvas.nodes = listOf("CHAT", "PREFS", "RULES", "GRAPH")
+                cardTitle.text = "Persistent Memory & Entities"
+                cardBody.text = "Multi-turn history, user rules & linked graph nodes"
             }
             JarvisTab.SETTINGS -> {
                 orbCanvas.nodes = listOf("MODEL", "MIC", "FOCUS", "CACHE")
                 cardTitle.text = "Model Routing & Diagnostics"
-                cardBody.text = "Primary/fallback routing, wake-word & persistence controls"
+                cardBody.text = "Primary/fallback models, wake-word & cache controls"
             }
         }
     }
