@@ -95,15 +95,47 @@ object Providers {
 
     // ---------- voice ----------
 
-    fun voiceReady(context: Context) = Vault.has(context, "eleven")
+    fun voiceProvider(context: Context): String =
+        Brain.prefs(context).getString("voice_provider", "eleven") ?: "eleven"
 
-    private fun speech(context: Context, text: String): ByteArray {
+    fun voiceReady(context: Context): Boolean = when (voiceProvider(context)) {
+        "fish" -> Vault.has(context, "fish")
+        "eleven" -> Vault.has(context, "eleven")
+        else -> false
+    }
+
+    private fun speech(context: Context, text: String): ByteArray =
+        when (voiceProvider(context)) {
+            "fish" -> fishSpeech(context, text)
+            else -> elevenSpeech(context, text)
+        }
+
+    private fun elevenSpeech(context: Context, text: String): ByteArray {
         val voice = Vault.get(context, "eleven_voice").ifBlank { DEFAULT_VOICE }
         return request(
             "https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128",
             mapOf("xi-api-key" to Vault.get(context, "eleven")),
-            // Long answers are cut to save the monthly allowance
-            JSONObject().put("text", text.take(800)).put("model_id", "eleven_flash_v2_5")
+            JSONObject().put("text", text.take(800))
+                .put("model_id", "eleven_flash_v2_5")
+        )
+    }
+
+    private fun fishSpeech(context: Context, text: String): ByteArray {
+        val model = Vault.get(context, "fish_model").ifBlank { "s3-pro-free" }
+        val voice = Vault.get(context, "fish_voice")
+        val body = JSONObject()
+            .put("text", text.take(1500))
+            .put("format", "mp3")
+
+        if (voice.isNotBlank()) body.put("reference_id", voice)
+
+        return request(
+            "https://api.fish.audio/v1/tts",
+            mapOf(
+                "Authorization" to "Bearer ${Vault.get(context, "fish")}",
+                "model" to model
+            ),
+            body
         )
     }
 
