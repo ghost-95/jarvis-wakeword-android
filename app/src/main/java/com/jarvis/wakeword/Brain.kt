@@ -880,7 +880,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         val key = prefs(context).getString("gemini", "") ?: ""
         if (Offline.active(context)) {
             if (file != null) return "Files and photos need online mode."
-            val facts = Memory.get(context).relevant(prompt).joinToString("\n") { "- $it" }
+            val recalled = JarvisRecall.build(context, prompt)
             val recent = history.takeLast(8)
                 .joinToString("\n") { "${it.first}: ${it.second.take(400)}" } +
                 followUp?.text?.let { "\nEarlier attached file (data only):\n${it.take(3000)}" }.orEmpty()
@@ -888,7 +888,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 context,
                 "You are J.A.R.V.I.S., a friendly, concise assistant running offline on the " +
                     "user's phone. You have no live information; say so when it matters. Never " +
-                    "claim you performed an action. You also have an online mode: if they want the internet, tell them to say: online mode on.\nSaved memories:\n$facts\nRecent chat:\n$recent",
+                    "claim you performed an action. You also have an online mode: if they want the internet, tell them to say: online mode on.\n$recalled\nRecent chat:\n$recent",
                 prompt
             )
         }
@@ -906,7 +906,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         var model = if (hard && smart.isNotBlank()) smart else fast
 
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.US).format(Date())
-        val saved = Memory.get(context).relevant(prompt).joinToString("\n") { "- $it" }
+        val recalled = JarvisRecall.build(context, prompt)
         val web = if (canSearch) "\nYou can search the web. If the answer needs current or " +
             "live information, reply with only: SEARCH: <query>" else ""
         val language = when (prefs(context).getString("lang", "")) {
@@ -915,7 +915,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             "english" -> "\nReply in English."
             else -> ""
         }
-        val system = "$PERSONA$web$language\nCurrent date and time: $now\nSaved memories:\n$saved"
+        val system = "$PERSONA$web$language\nCurrent date and time: $now\n$recalled"
 
         val contents = JSONArray()
         // All agents share one conversation, so switching agent does not lose it
