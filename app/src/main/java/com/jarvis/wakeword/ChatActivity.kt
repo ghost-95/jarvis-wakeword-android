@@ -1240,11 +1240,11 @@ class ChatActivity : Activity() {
                 }
             })
             addView(Button(this@ChatActivity).apply {
-                val on = prefs.getBoolean("talk_over", true)
+                val on = prefs.getBoolean("talk_over_v2", false)
                 text = "Talk-over interrupt (experimental): " + if (on) "ON" else "OFF"
                 setOnClickListener {
-                    val next = !prefs.getBoolean("talk_over", true)
-                    prefs.edit().putBoolean("talk_over", next).apply()
+                    val next = !prefs.getBoolean("talk_over_v2", false)
+                    prefs.edit().putBoolean("talk_over_v2", next).apply()
                     text = "Talk-over interrupt (experimental): " + if (next) "ON" else "OFF"
                 }
             })

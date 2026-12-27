@@ -71,6 +71,11 @@ object Providers {
     var voiceError = ""
         private set
 
+    /** Which voice spoke last. */
+    @Volatile
+    var lastVoice = ""
+        private set
+
     private fun request(
         address: String, headers: Map<String, String>, body: JSONObject? = null,
         wait: Int = 90000
@@ -162,8 +167,8 @@ object Providers {
             var problem = ""
             for (provider in onlineVoices(app)) {
                 runCatching { audio(app, provider, text) }
-                    .onSuccess { file = it }
-                    .onFailure { problem = (if (provider == "fish") "Fish: " else "ElevenLabs: ") + it.message.orEmpty() }
+                    .onSuccess { file = it; lastVoice = if (provider == "fish") "Fish Audio" else "ElevenLabs" }
+                    .onFailure { problem += (if (provider == "fish") "Fish: " else "ElevenLabs: ") + it.message.orEmpty().take(120) + "\n" }
                 if (file != null) break
             }
             main.post {
@@ -214,17 +219,29 @@ object Providers {
     private fun phoneSpeak(app: Context, text: String, mine: Int, done: () -> Unit, failed: () -> Unit) {
         runCatching { player?.release() }
         player = null
-        val say: () -> Unit = say@{
+        var plain = false
+        var say: () -> Unit = {}
+        say = say@{
             val engine = phone
             if (mine != round || engine == null) return@say
-            Voices.apply(app, engine)
+            if (plain) engine.language = java.util.Locale.getDefault() else Voices.apply(app, engine)
+            lastVoice = "Phone voice"
             val id = "speech-$mine"
             phoneEnd = id to done
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) = finishPhone(utteranceId, true, failed)
                 @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) = finishPhone(utteranceId, false, failed)
+                override fun onError(utteranceId: String?) {
+                    // Try once more with the phone's own default voice
+                    if (!plain) {
+                        plain = true
+                        main.post { say() }
+                    } else finishPhone(utteranceId, false) {
+                        voiceError += "The phone's voice engine could not speak."
+                        failed()
+                    }
+                }
             })
             if (engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, Brain.speechParams(app), id) != TextToSpeech.SUCCESS) {
                 speaking = false
@@ -248,6 +265,27 @@ object Providers {
                 waiting = null
             }
         }
+    }
+
+    /** Plays a test line and says what happened at each step. */
+    fun diagnose(context: Context, report: (String) -> Unit) {
+        val app = context.applicationContext
+        val audio = app.getSystemService(android.media.AudioManager::class.java)
+        val volume = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        val top = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val wireless = audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            .joinToString { it.productName.toString() }
+        val facts = "Media volume: $volume of $top" + (if (volume == 0) "  <- TURN IT UP" else "") +
+            "\nSound goes to: " + (if (wireless.isEmpty()) "phone or wire" else "Bluetooth ($wireless)") +
+            "\nFish key: " + (if (Vault.has(app, "fish")) "saved" else "not saved") +
+            "\nElevenLabs key: " + (if (Vault.has(app, "eleven")) "saved" else "not saved")
+        report("$facts\n\nPlaying a test line…")
+        fun end(result: String) = report("$facts\n\n$result" +
+            (if (voiceError.isBlank()) "" else "\n\nProblems:\n$voiceError"))
+        speak(app, "Voice test. If you can hear this, Jarvis can speak.",
+            { end("$lastVoice finished playing. If you heard nothing, check the volume and Bluetooth.") },
+            { end("No voice could play.") })
     }
 
     fun stop() {

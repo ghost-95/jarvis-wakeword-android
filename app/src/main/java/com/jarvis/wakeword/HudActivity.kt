@@ -899,12 +899,22 @@ class HudActivity : Activity() {
             "Improve" to { command("find improvements") })
     }
 
+    private fun testVoice() {
+        if (WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
+        val box = AlertDialog.Builder(this).setTitle("Voice test").setMessage("Starting…")
+            .setPositiveButton("Close", null).show()
+        // Give the voice service a moment to stop before the test line
+        main.postDelayed({
+            if (!isDestroyed) Providers.diagnose(this) { box.setMessage(it) }
+        }, 600)
+    }
+
     private fun voiceScreen() {
         subtitle.text = "VOICE MODE • REAL-TIME SPEECH HUB"
         val prefs = Brain.prefs(this)
         val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val locked = SpeakerId.enabled(this)
-        val over = prefs.getBoolean("talk_over", true)
+        val over = prefs.getBoolean("talk_over_v2", false)
         art(ArtView(this, R.drawable.hud_voice, 102f, 270f, 655f, 735f, listOf(
             ArtLabel(378f, 302f, "CORE • ${voiceState.uppercase()}", "#8FF0FF", 13f, bold = true, box = true),
             ArtLabel(133f, 378f, "MIC: ${if (mic) "ALLOWED" else "OFF"}\nVOICE LOCK: ${if (locked) "ON" else "OFF"}", size = 10f, align = -1, box = true),
@@ -921,10 +931,11 @@ class HudActivity : Activity() {
         said.background = glowing("#0D1D2E", "#3C86A8")
         said.setPadding(u(19), u(17), u(19), u(14))
         add(said, 6, 14)
+        add(card("Test voice", "Tap to hear a test line and see what is wrong.", "speaker", HudDesign.GREEN) { testVoice() }, 10)
         if (!mic) add(card("Microphone is off", "Tap to allow it.", "warn", HudDesign.AMBER) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         }, 10)
-        if (Providers.voiceError.isNotEmpty()) add(card("Fish voice error", Providers.voiceError.take(160) +
+        if (Providers.voiceError.isNotEmpty()) add(card("Online voice error", Providers.voiceError.take(160) +
             "\nThe phone's voice is used until this is fixed.", "warn", HudDesign.AMBER) { screen(KeysActivity::class.java) }, 10)
         if (locked) add(card("Voice lock is on", "It can reject your own voice. Tap to change it.", "voiceid", HudDesign.AMBER) {
             chat("@settings")
@@ -1287,7 +1298,7 @@ class HudActivity : Activity() {
         val prefs = Brain.prefs(this)
         val strong = prefs.getString("smart_model", "gemini-3.8-flash").orEmpty()
         val fast = prefs.getString("model", "gemini-3.5-flash-lite").orEmpty()
-        val talkOver = prefs.getBoolean("talk_over", true)
+        val talkOver = prefs.getBoolean("talk_over_v2", false)
         art(ArtView(this, R.drawable.hud_settings, 103f, 246f, 653f, 492f, listOf(
             ArtLabel(266f, 296f, "PRIMARY REASONING:\n$strong", size = 9.5f, align = 1),
             ArtLabel(484f, 276f, "FALLBACK:\n$fast", size = 9.5f, align = -1),
@@ -1337,7 +1348,7 @@ class HudActivity : Activity() {
         val agents = section("Autonomous Agent Permissions & Risk Gate")
         val auto = Autopilot.on(this)
         agents.line("Autopilot Mode", if (auto) "ON" else "OFF", auto) { Autopilot.set(this, !auto); render() }
-        agents.flag("Talk-Over Voice Interruption", "talk_over", true)
+        agents.flag("Talk-Over Voice Interruption", "talk_over_v2", false)
         agents.flag("Listen When App Opens", "auto_listen", true)
         agents.line("High-Risk Actions", "ALWAYS ASK", null) { open("SECURITY") }
         add(agents, 10)

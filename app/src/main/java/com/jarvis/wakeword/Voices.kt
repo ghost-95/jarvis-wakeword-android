@@ -10,7 +10,10 @@ object Voices {
     fun apply(context: Context, tts: TextToSpeech?) {
         if (tts == null) return
         runCatching {
-            val installed = tts.voices.orEmpty()
+            // A listed voice that is not downloaded stays silent, so skip those
+            val installed = tts.voices.orEmpty().filter {
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
+            }
             val voice = listOf("en-gb-x-rjs-local", "en-gb-x-gbd-local", "en-gb-x-gbb-local")
                 .firstNotNullOfOrNull { name -> installed.firstOrNull { it.name == name } }
             if (voice != null) tts.voice = voice else tts.language = Locale.UK

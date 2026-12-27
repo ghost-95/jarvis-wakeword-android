@@ -413,7 +413,7 @@ class WakeWordService : Service() {
 
         sendStatus(STATE_SPEAKING, text)
 
-        if (interruptible && Brain.prefs(this).getBoolean("talk_over", true)) bargeIn.start()
+        if (interruptible && Brain.prefs(this).getBoolean("talk_over_v2", false)) bargeIn.start()
 
         if (Providers.voiceReady(this)) {
             Providers.speak(this, text, { finishedSpeaking(id) }) {
