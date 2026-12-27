@@ -19,15 +19,17 @@ data class ApiProvider(
     val name: String,
     val category: ApiCategory,
     val keyNames: List<String>,
-    val integrated: Boolean = true
+    val integrated: Boolean = true,
+    val preferenceName: String? = null
 )
 
 object ApiManager {
 
-    // Central registry. Add new integrations here as they are implemented.
     val providers = listOf(
-        ApiProvider("OpenRouter", ApiCategory.AI, listOf("openrouter")),
+        ApiProvider("Gemini", ApiCategory.AI, emptyList(), true, "gemini"),
         ApiProvider("Groq", ApiCategory.AI, listOf("groq")),
+        ApiProvider("OpenRouter", ApiCategory.AI, listOf("openrouter")),
+        ApiProvider("Tavily", ApiCategory.SEARCH, emptyList(), true, "tavily"),
         ApiProvider("ElevenLabs", ApiCategory.VOICE, listOf("eleven")),
         ApiProvider("Whisper", ApiCategory.SPEECH, emptyList(), false),
         ApiProvider("Cloudflare Workers AI", ApiCategory.IMAGES,
@@ -38,8 +40,14 @@ object ApiManager {
     )
 
     fun isConfigured(context: Context, provider: ApiProvider): Boolean {
-        if (!provider.integrated || provider.keyNames.isEmpty()) return false
-        return provider.keyNames.all { Vault.has(context, it) }
+        if (!provider.integrated) return false
+
+        provider.preferenceName?.let { name ->
+            return !Brain.prefs(context).getString(name, "").isNullOrBlank()
+        }
+
+        if (provider.keyNames.isEmpty()) return false
+        return provider.keyNames.all { !Vault.get(context, it).isBlank() }
     }
 
     fun categorySummary(context: Context, category: ApiCategory): String {
@@ -55,9 +63,60 @@ object ApiManager {
         }
     }
 
-    fun summary(context: Context): String {
-        return ApiCategory.entries.joinToString("\n") { category ->
+    fun summary(context: Context): String =
+        ApiCategory.entries.joinToString("\\n") { category ->
             "${category.label}: ${categorySummary(context, category)}"
         }
+
+    /**
+     * Central AI routing.
+     * Keeps the existing provider preference and Gemini fallback behavior.
+     */
+    fun routeChat(
+        context: Context,
+        selected: String,
+        quick: Boolean,
+        turns: List<Pair<String, String>>,
+        geminiFallback: () -> String
+    ): String {
+        when (selected) {
+            "groq" -> return runCatching {
+                Providers.groqChat(context, "You are JARVIS. Be accurate and concise.", turns)
+            }.getOrElse { geminiFallback() }
+
+            "openrouter" -> return runCatching {
+                Providers.chat(context, "You are JARVIS. Be accurate and concise.", turns)
+            }.getOrElse { geminiFallback() }
+
+            "gemini" -> return geminiFallback()
+        }
+
+        if (quick && Providers.groqReady(context)) {
+            runCatching {
+                return Providers.groqChat(
+                    context, "You are JARVIS. Be accurate and concise.", turns
+                )
+            }
+        }
+
+        runCatching { return geminiFallback() }
+
+        if (Providers.groqReady(context)) {
+            runCatching {
+                return Providers.groqChat(
+                    context, "You are JARVIS. Be accurate and concise.", turns
+                )
+            }
+        }
+
+        if (Providers.brainReady(context)) {
+            runCatching {
+                return Providers.chat(
+                    context, "You are JARVIS. Be accurate and concise.", turns
+                )
+            }
+        }
+
+        return geminiFallback()
     }
 }

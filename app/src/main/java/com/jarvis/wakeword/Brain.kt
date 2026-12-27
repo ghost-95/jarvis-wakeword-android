@@ -991,36 +991,22 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 .trim()
         }
 
-        // Attachments remain on Gemini. Text-only requests can use the selected provider.
+        // Text-only AI requests use the central API router.
+        // Attachments continue through Gemini's existing upload pipeline.
         if (file == null) {
-            val turns = history.takeLast(if (quick) 4 else 16).map { it.first to it.second.take(2000) } +
-                ("user" to prompt)
-            val selected = prefs(context).getString("ai_provider", "auto") ?: "auto"
+            val turns = history.takeLast(if (quick) 4 else 16)
+                .map { it.first to it.second.take(2000) } + ("user" to prompt)
 
-            when (selected) {
-                "groq" -> return runCatching {
-                    Providers.groqChat(context, system, turns)
-                }.getOrElse { geminiReply() }
+            val selected = prefs(context)
+                .getString("ai_provider", "auto") ?: "auto"
 
-                "openrouter" -> return runCatching {
-                    Providers.chat(context, system, turns)
-                }.getOrElse { geminiReply() }
-
-                "auto" -> {
-                    // Groq answers much faster, which matters after a web search
-                    if (quick && Providers.groqReady(context)) {
-                        runCatching { return Providers.groqChat(context, system, turns) }
-                    }
-                    runCatching { return geminiReply() }
-                    if (Providers.groqReady(context)) {
-                        runCatching { return Providers.groqChat(context, system, turns) }
-                    }
-                    if (Providers.brainReady(context)) {
-                        runCatching { return Providers.chat(context, system, turns) }
-                    }
-                    return geminiReply()
-                }
-            }
+            return ApiManager.routeChat(
+                context = context,
+                selected = selected,
+                quick = quick,
+                turns = turns,
+                geminiFallback = { geminiReply() }
+            )
         }
 
         return geminiReply()
