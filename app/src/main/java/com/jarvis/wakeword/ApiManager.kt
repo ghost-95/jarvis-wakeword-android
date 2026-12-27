@@ -31,7 +31,7 @@ object ApiManager {
         ApiProvider("OpenRouter", ApiCategory.AI, listOf("openrouter")),
         ApiProvider("Tavily", ApiCategory.SEARCH, emptyList(), true, "tavily"),
         ApiProvider("ElevenLabs", ApiCategory.VOICE, listOf("eleven")),
-        ApiProvider("Whisper", ApiCategory.SPEECH, emptyList(), false),
+        ApiProvider("Whisper", ApiCategory.SPEECH, listOf("openai"), true),
         ApiProvider("Cloudflare Workers AI", ApiCategory.IMAGES,
             listOf("cf_account", "cf_token")),
         ApiProvider("Finnhub", ApiCategory.FINANCE, listOf("finnhub")),

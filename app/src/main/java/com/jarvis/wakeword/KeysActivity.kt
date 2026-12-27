@@ -74,6 +74,11 @@ class KeysActivity : Activity() {
             "eleven_voice" to "Voice ID (optional)",
             "eleven_model" to "Model (optional; default eleven_flash_v2_5)")
 
+        section("Speech recognition: OpenAI Whisper",
+            "platform.openai.com → API keys. Whisper transcribes microphone audio. API usage may incur charges; Android recognition remains the fallback.",
+            "whisper",
+            "openai" to "OpenAI API key")
+
         HudDesign.action(
             this,
             "AI PROVIDER: " + when (Brain.prefs(this).getString("ai_provider", "auto")) {

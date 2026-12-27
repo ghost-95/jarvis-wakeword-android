@@ -424,6 +424,11 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
+            "whisper" -> if (Vault.get(context, "openai").isNotBlank()) {
+                "KEY SAVED: Whisper will be tested during your next voice session."
+            } else {
+                "OpenAI API key is missing."
+            }
             "voice" -> if (Vault.get(context, "eleven").isNotBlank()) {
                 val audio = elevenAudio(context, "JARVIS voice test.")
                 check(audio.isNotEmpty()) { "Empty audio response." }

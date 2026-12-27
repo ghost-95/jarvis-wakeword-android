@@ -74,6 +74,9 @@ class WakeWordService : Service() {
     private var recognitionGeneration = 0
     private var recognitionRetry = 0
     private var recognitionStartPending = false
+    private var whisperSession: WhisperSpeech.Session? = null
+    private var whisperFailedThisSession = false
+
     private var lastRecognitionError = 0
     private var noted = ""
 
@@ -338,6 +341,7 @@ class WakeWordService : Service() {
         misses = 0
         recognitionRetry = 0
         useOnDevice = false
+        whisperFailedThisSession = false
         turn++
         bargeIn.stop()
 
@@ -452,6 +456,8 @@ class WakeWordService : Service() {
 
 
     private fun destroyRecognizer() {
+        whisperSession?.cancel()
+        whisperSession = null
         recognitionGeneration++
         recognitionStartPending = false
 
@@ -466,6 +472,53 @@ class WakeWordService : Service() {
 
 
     private fun listen() {
+        if (destroyed || !talking) return
+
+        val key = Vault.get(this, "openai")
+        if (key.isBlank() || whisperFailedThisSession) {
+            listenAndroid()
+            return
+        }
+
+        whisperSession?.cancel()
+        lastPartial = ""
+        sendStatus(STATE_LISTENING, "Listening with Whisper…")
+
+        val language = Brain.prefs(this).getString("lang", "").orEmpty()
+
+        whisperSession = WhisperSpeech.start(
+            this,
+            key,
+            language,
+            { words ->
+                main.post {
+                    if (destroyed || !talking) return@post
+                    whisperSession = null
+                    recognitionRetry = 0
+                    if (words.isBlank()) missed() else {
+                        note("Whisper heard: ${words.take(80)}")
+                        heard(words)
+                    }
+                }
+            },
+            { message ->
+                main.post {
+                    if (destroyed || !talking) return@post
+                    whisperSession = null
+                    whisperFailedThisSession = true
+                    note("Whisper unavailable; switching to Android recognition.")
+                    sendStatus(
+                        STATE_LISTENING,
+                        "Whisper unavailable. Switching to phone speech recognition…"
+                    )
+                    Log.w(TAG, "Whisper fallback: $message")
+                    listenAndroid()
+                }
+            }
+        )
+    }
+
+    private fun listenAndroid() {
         if (destroyed || !talking) return
 
         lastPartial = ""
