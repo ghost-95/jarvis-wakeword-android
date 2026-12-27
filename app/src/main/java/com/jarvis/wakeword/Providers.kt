@@ -1,7 +1,6 @@
 package com.jarvis.wakeword
 
 import android.content.Context
-import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
@@ -58,7 +57,6 @@ object Vault {
 object Providers {
 
     private val main = Handler(Looper.getMainLooper())
-    private var player: MediaPlayer? = null
 
     @Volatile
     private var round = 0
@@ -102,103 +100,19 @@ object Providers {
 
     // ---------- voice ----------
 
-    private const val DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"
+    /** Active voice is currently Android's built-in text-to-speech. */
+    @Volatile
+    var lastVoice = "Phone voice"
+        private set
 
-    /** "auto", "fish", "eleven" or "phone". */
-    fun voiceChoice(context: Context): String = Brain.prefs(context).getString("voice_choice", "auto") ?: "auto"
-
-    /** The online voices to try, best first. The phone's own voice always comes after them. */
-    private fun onlineVoices(context: Context): List<String> {
-        val choice = voiceChoice(context)
-        if (choice == "phone") return emptyList()
-        val order = if (choice == "eleven") listOf("eleven", "fish") else listOf("fish", "eleven")
-        return order.filter { Vault.has(context, it) }
-    }
-
-    /** There is always a voice, because the phone can speak without any key. */
     fun voiceReady(context: Context): Boolean = true
 
-    private fun speech(context: Context, provider: String, text: String): ByteArray =
-        if (provider == "fish") fishSpeech(context, text) else elevenSpeech(context, text)
-
-    private fun elevenSpeech(context: Context, text: String): ByteArray {
-        val voice = Vault.get(context, "eleven_voice").ifBlank { DEFAULT_VOICE }
-        return request(
-            "https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128",
-            mapOf("xi-api-key" to Vault.get(context, "eleven")),
-            JSONObject().put("text", text.take(800)).put("model_id", "eleven_flash_v2_5"),
-            12000
-        )
-    }
-
-    private fun fishSpeech(context: Context, text: String): ByteArray {
-        val voice = Vault.get(context, "fish_voice")
-        val body = JSONObject().put("text", text.take(3000)).put("format", "mp3")
-        if (voice.isNotBlank()) body.put("reference_id", voice)
-        return request(
-            "https://api.fish.audio/v1/tts",
-            // The old free model name is now billed, so it is swapped for the current free one
-            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to Vault.get(context, "fish_model")
-                .let { if (it.isBlank() || it == "s2.1-pro-free") "s3-pro-free" else it }),
-            body,
-            // Silence is worse than the phone's own voice, so do not wait long
-            12000
-        )
-    }
-
-    /** Short lines such as "Yes?" are kept, so they play at once the next time. */
-    private fun audio(context: Context, provider: String, text: String): File {
-        val short = text.length <= 40
-        val voice = Vault.get(context, "${provider}_voice")
-        val name = if (short) "voice-${("$provider|$voice|$text").hashCode()}.mp3" else "voice.mp3"
-        val file = File(context.cacheDir, name)
-        if (!short || file.length() == 0L) file.writeBytes(speech(context, provider, text))
-        return file
-    }
-
-    /** Speaks with an online voice, or the phone's voice if none works. [failed] means nothing could speak. */
+    /** Uses the phone's built-in speech engine. */
     fun speak(context: Context, text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val mine = ++round
         speaking = true
-        val app = context.applicationContext
-        Thread {
-            var file: File? = null
-            var problem = ""
-            for (provider in onlineVoices(app)) {
-                runCatching { audio(app, provider, text) }
-                    .onSuccess { file = it; lastVoice = if (provider == "fish") "Fish Audio" else "ElevenLabs" }
-                    .onFailure { problem += (if (provider == "fish") "Fish: " else "ElevenLabs: ") + it.message.orEmpty().take(120) + "\n" }
-                if (file != null) break
-            }
-            main.post {
-                if (mine != round) return@post
-                voiceError = problem
-                val ready = file
-                if (ready == null) phoneSpeak(app, text, mine, done, failed)
-                else runCatching { play(app, ready, text, mine, done, failed) }
-                    .onFailure { phoneSpeak(app, text, mine, done, failed) }
-            }
-        }.start()
-    }
-
-    private fun play(app: Context, file: File, text: String, mine: Int, done: () -> Unit, failed: () -> Unit) {
-        val volume = Brain.speechVolume(app)
-        player = MediaPlayer().apply {
-            // The media volume buttons control this
-            setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            setDataSource(file.path)
-            setVolume(volume, volume)
-            setOnCompletionListener { if (mine == round) { stop(); done() } }
-            setOnErrorListener { _, _, _ -> if (mine == round) phoneSpeak(app, text, mine, done, failed); true }
-            prepare()
-            start()
-        }
+        phoneSpeak(context.applicationContext, text, mine, done, failed)
     }
 
     private var phone: TextToSpeech? = null
@@ -217,8 +131,6 @@ object Providers {
     }
 
     private fun phoneSpeak(app: Context, text: String, mine: Int, done: () -> Unit, failed: () -> Unit) {
-        runCatching { player?.release() }
-        player = null
         var plain = false
         var say: () -> Unit = {}
         say = say@{
@@ -276,10 +188,10 @@ object Providers {
         val wireless = audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
             .filter { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
             .joinToString { it.productName.toString() }
-        val facts = "Media volume: $volume of $top" + (if (volume == 0) "  <- TURN IT UP" else "") +
-            "\nSound goes to: " + (if (wireless.isEmpty()) "phone or wire" else "Bluetooth ($wireless)") +
-            "\nFish key: " + (if (Vault.has(app, "fish")) "saved" else "not saved") +
-            "\nElevenLabs key: " + (if (Vault.has(app, "eleven")) "saved" else "not saved")
+        val facts = "Media volume: $volume of $top" +
+            (if (volume == 0) "  <- TURN IT UP" else "") +
+            "\\nSound goes to: " +
+            (if (wireless.isEmpty()) "phone or wire" else "Bluetooth ($wireless)")
         report("$facts\n\nPlaying a test line…")
         fun end(result: String) = report("$facts\n\n$result" +
             (if (voiceError.isBlank()) "" else "\n\nProblems:\n$voiceError"))
@@ -294,8 +206,6 @@ object Providers {
         waiting = null
         phoneEnd = null
         runCatching { phone?.stop() }
-        runCatching { player?.release() }
-        player = null
     }
 
     // ---------- coding and thinking ----------
@@ -403,13 +313,7 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
-            "voice" -> {
-                val provider = onlineVoices(context).firstOrNull()
-                speak(context, "Online, sir.", {}, {})
-                if (provider == null) "Using the phone's voice."
-                else "PASS: ${provider} sent ${audio(context, provider, "Online, sir.").length() / 1000} KB of audio."
-            }
-            "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
+            "voice" -> "Phone text-to-speech is active."\n            "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."
             "market" -> quote(context, if (Vault.has(context, "finnhub")) "AAPL" else "RELIANCE.BSE")

@@ -7,6 +7,22 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Clear disabled online voice credentials once, on the next app launch.
+        val voiceCleanup = Brain.prefs(this)
+        if (!voiceCleanup.getBoolean("voice_providers_removed_v1", false)) {
+            listOf("eleven", "eleven_voice", "fish", "fish_voice", "fish_model")
+                .forEach { Vault.put(this, it, "") }
+
+            voiceCleanup.edit()
+                .remove("voice_choice")
+                .putBoolean("voice_providers_removed_v1", true)
+                .apply()
+
+            cacheDir.listFiles()
+                ?.filter { it.name == "voice.mp3" || it.name.startsWith("voice-") }
+                ?.forEach { runCatching { it.delete() } }
+        }
+
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {

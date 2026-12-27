@@ -54,24 +54,6 @@ class KeysActivity : Activity() {
             ))
         }
 
-        val voices = listOf("auto" to "AUTO", "fish" to "FISH AUDIO", "eleven" to "ELEVENLABS", "phone" to "PHONE")
-        val current = voices.indexOfFirst { it.first == Providers.voiceChoice(this) }.coerceAtLeast(0)
-        HudDesign.action(this, "VOICE: ${voices[current].second}  (tap to change)") {
-            Brain.prefs(this).edit().putString("voice_choice", voices[(current + 1) % voices.size].first).apply()
-            Providers.stop()
-            recreate()
-        }
-
-        section("Voice: ElevenLabs", "elevenlabs.io → API keys. Voice ID is optional.", "voice",
-            "eleven" to "API key", "eleven_voice" to "Voice ID")
-
-        section("Voice: Fish Audio",
-            "fish.audio → Developers → API keys. Paste the voice Model ID you like from the voice library.",
-            "voice",
-            "fish" to "Fish Audio API key",
-            "fish_voice" to "Voice Model ID (optional)",
-            "fish_model" to "Model (blank = s3-pro-free)")
-
         section("Brain and coding: OpenRouter", "openrouter.ai → Keys. Free models may keep your prompts; do not send private data.",
             "brain", "openrouter" to "API key", "openrouter_model" to "Model (blank = openrouter/free)")
 
