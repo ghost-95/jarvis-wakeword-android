@@ -82,11 +82,13 @@ class CallActivity : Activity() {
         row.addView(button("Dismiss", Color.rgb(150, 40, 50)) { close() }, side)
         row.addView(button("Answer", Color.rgb(20, 130, 80)) {
             orb.setMode(WakeWordService.STATE_SPEAKING)
-            Voices.apply(this, tts, "CHRONOS")
-            tts?.speak(
-                "Sir, your reminder: $task", TextToSpeech.QUEUE_FLUSH,
-                Brain.speechParams(this), "reminder"
-            )
+            val words = "Sir, your reminder: $task"
+            val phone = {
+                Voices.apply(this, tts)
+                tts?.speak(words, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "reminder")
+                Unit
+            }
+            if (Providers.voiceReady(this)) Providers.speak(this, words, {}, phone) else phone()
         }, LinearLayout.LayoutParams(side))
         root.addView(row)
         setContentView(root)
@@ -99,6 +101,7 @@ class CallActivity : Activity() {
     }
 
     override fun onDestroy() {
+        Providers.stop()
         tts?.shutdown()
         super.onDestroy()
     }

@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import android.widget.Toast
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -55,7 +56,6 @@ object Vault {
 /** The optional services. Each is used only when its key is saved. */
 object Providers {
 
-    private const val DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb" // "George" in the ElevenLabs examples
     private val main = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
 
@@ -95,48 +95,26 @@ object Providers {
 
     // ---------- voice ----------
 
-    fun voiceProvider(context: Context): String =
-        Brain.prefs(context).getString("voice_provider", "eleven") ?: "eleven"
+    fun voiceReady(context: Context): Boolean = Vault.has(context, "fish")
 
-    fun voiceReady(context: Context): Boolean = when (voiceProvider(context)) {
-        "fish" -> Vault.has(context, "fish")
-        "eleven" -> Vault.has(context, "eleven")
-        else -> false
-    }
-
-    private fun speech(context: Context, text: String): ByteArray =
-        when (voiceProvider(context)) {
-            "fish" -> fishSpeech(context, text)
-            else -> elevenSpeech(context, text)
-        }
-
-    private fun elevenSpeech(context: Context, text: String): ByteArray {
-        val voice = Vault.get(context, "eleven_voice").ifBlank { DEFAULT_VOICE }
-        return request(
-            "https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128",
-            mapOf("xi-api-key" to Vault.get(context, "eleven")),
-            JSONObject().put("text", text.take(800))
-                .put("model_id", "eleven_flash_v2_5")
-        )
-    }
-
-    private fun fishSpeech(context: Context, text: String): ByteArray {
-        val model = Vault.get(context, "fish_model").ifBlank { "s3-pro-free" }
+    private fun speech(context: Context, text: String): ByteArray {
         val voice = Vault.get(context, "fish_voice")
-        val body = JSONObject()
-            .put("text", text.take(1500))
-            .put("format", "mp3")
-
+        val body = JSONObject().put("text", text.take(3000)).put("format", "mp3")
         if (voice.isNotBlank()) body.put("reference_id", voice)
-
         return request(
             "https://api.fish.audio/v1/tts",
-            mapOf(
-                "Authorization" to "Bearer ${Vault.get(context, "fish")}",
-                "model" to model
-            ),
+            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to "s3-pro-free"),
             body
         )
+    }
+
+    /** Short lines such as "Yes?" are kept, so they play at once the next time. */
+    private fun audio(context: Context, text: String): File {
+        val short = text.length <= 40
+        val name = if (short) "voice-${(Vault.get(context, "fish_voice") + "|" + text).hashCode()}.mp3" else "voice.mp3"
+        val file = File(context.cacheDir, name)
+        if (!short || file.length() == 0L) file.writeBytes(speech(context, text))
+        return file
     }
 
     /** [done] runs when speaking ends; [failed] lets the phone's own voice take over. */
@@ -146,9 +124,7 @@ object Providers {
         speaking = true
         val app = context.applicationContext
         Thread {
-            val audio = runCatching {
-                File(app.cacheDir, "voice.mp3").apply { writeBytes(speech(app, text)) }
-            }
+            val audio = runCatching { audio(app, text) }
             main.post {
                 if (mine != round) return@post
                 runCatching {
@@ -165,6 +141,7 @@ object Providers {
                     voiceError = ""
                 }.onFailure {
                     voiceError = it.message.orEmpty()
+                    Toast.makeText(app, "Fish voice failed: ${voiceError.take(120)}", Toast.LENGTH_LONG).show()
                     stop()
                     failed()
                 }
@@ -284,7 +261,11 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
-            "voice" -> "PASS: received ${speech(context, "Online, sir.").size / 1000} KB of audio."
+            "voice" -> {
+                val size = audio(context, "Online, sir.").length() / 1000
+                speak(context, "Online, sir.", {}, {})
+                "PASS: received $size KB of audio."
+            }
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."

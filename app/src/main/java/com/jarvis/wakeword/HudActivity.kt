@@ -679,12 +679,12 @@ class HudActivity : Activity() {
         said.setPadding(u(19), u(17), u(19), u(14))
         add(said, 6, 14)
         add(row(
-            card("Voice Selector", "Main voice and one voice per agent. Change in chat menu, Voices.", "wave") { finish() },
+            card("Voice Selector", "One Fish Audio voice for everything. Tap to change.", "wave") { screen(KeysActivity::class.java) },
             card("Voice Lock Security", if (locked) "On: answers only your voice" else "Off: answers any voice", "voiceid") { finish() }), 12)
         add(row(
             card("Speech-to-Text", "Android speech recognition on this phone", "text") { command("voice log") },
             card("Ambient Audio Ducking", "Lowers other apps while talking", "speaker") { open("SETTINGS") }), 10)
-        chips("Interrupt" to { talk(WakeWordService.ACTION_INTERRUPT) }, "Change voice" to { finish() },
+        chips("Interrupt" to { talk(WakeWordService.ACTION_INTERRUPT) }, "Change voice" to { screen(KeysActivity::class.java) },
             "Text chat" to { finish() }, "End session" to { talk(WakeWordService.ACTION_STANDBY) },
             "Talk" to { talk(WakeWordService.ACTION_TALK) }, "Voice log" to { command("voice log") })
     }
