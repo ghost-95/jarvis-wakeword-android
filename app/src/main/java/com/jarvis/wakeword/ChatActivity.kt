@@ -675,6 +675,7 @@ class ChatActivity : Activity() {
             describeNext = true
             takePhoto()
         } else if (action == "@file") pickFile()
+        else if (action == "@settings") window.decorView.post { showSettings() }
         else if (action == "@vortex") startActivity(Intent(this, VortexActivity::class.java))
         else if (action == "@hud") startActivity(Intent(this, HudActivity::class.java))
         else if (action == "@missions") startActivity(Intent(this, MissionsActivity::class.java))
@@ -860,7 +861,6 @@ class ChatActivity : Activity() {
         setContentView(chatRoot)
 
         tts = TextToSpeech(this) { }
-        BootExperience.show(this, tts)
         firstRun()
         showCrash()
         if (savedInstanceState == null) runAction(intent)

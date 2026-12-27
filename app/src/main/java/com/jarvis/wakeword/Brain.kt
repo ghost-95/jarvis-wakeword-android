@@ -706,7 +706,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
     fun activity(context: Context): List<String> =
         prefs(context).getString("activity", "").orEmpty().split("\n").filter { it.isNotBlank() }
 
-    private fun canOpen(context: Context) = ChatActivity.visible || HudActivity.visible ||
+    private fun canOpen(context: Context) = ChatActivity.visible || HudActivity.visible || JarvisActivity.visible ||
         PlayerActivity.current != null || android.provider.Settings.canDrawOverlays(context)
 
     private const val NEED_OVERLAY =

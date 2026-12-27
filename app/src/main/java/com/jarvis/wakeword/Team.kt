@@ -184,7 +184,7 @@ object Team {
                 .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Sir, I have an idea")
                 .setContentText(idea.optString("title")).setStyle(Notification.BigTextStyle().bigText(describe(idea)))
                 .setContentIntent(PendingIntent.getActivity(
-                    context, noticeId(id), Intent(context, HudActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                    context, noticeId(id), Intent(context, JarvisActivity::class.java), PendingIntent.FLAG_IMMUTABLE
                 ))
                 .addAction(button("Approve", true)).addAction(button("Reject", false)).build()
         )

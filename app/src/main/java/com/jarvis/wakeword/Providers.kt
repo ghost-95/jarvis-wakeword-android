@@ -97,8 +97,7 @@ object Providers {
 
     private const val DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"
 
-    fun voiceProvider(context: Context): String =
-        Brain.prefs(context).getString("voice_provider", "eleven") ?: "eleven"
+    fun voiceProvider(context: Context): String = "fish"
 
     fun voiceReady(context: Context): Boolean = when (voiceProvider(context)) {
         "fish" -> Vault.has(context, "fish")

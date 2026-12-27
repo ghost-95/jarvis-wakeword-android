@@ -110,7 +110,7 @@ object Autopilot {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setSmallIcon(android.R.drawable.ic_popup_reminder).setAutoCancel(true)
                 .setContentIntent(PendingIntent.getActivity(
-                    context, 7101, Intent(context, VortexActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                    context, 7101, Intent(context, JarvisActivity::class.java), PendingIntent.FLAG_IMMUTABLE
                 )).build()
         )
     }
