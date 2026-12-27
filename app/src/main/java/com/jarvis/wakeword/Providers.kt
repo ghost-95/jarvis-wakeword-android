@@ -3,6 +3,7 @@ package com.jarvis.wakeword
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.media.MediaPlayer
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -58,6 +59,11 @@ object Providers {
 
     private val main = Handler(Looper.getMainLooper())
 
+    // PHASE4_ELEVENLABS: cloud audio playback state.
+    private var onlinePlayer: MediaPlayer? = null
+    private var onlineFile: File? = null
+
+
     @Volatile
     private var round = 0
 
@@ -106,11 +112,113 @@ object Providers {
     fun voiceReady(context: Context): Boolean = true
 
     /** Uses the phone's built-in speech engine. */
+    // PHASE4_ELEVENLABS
+    private fun elevenAudio(context: Context, text: String): ByteArray {
+        val key = Vault.get(context, "eleven")
+        check(key.isNotBlank()) { "ElevenLabs API key is missing." }
+
+        val voice = Vault.get(context, "eleven_voice")
+            .ifBlank { "JBFqnCBsd6RMkjVDRZzb" }
+        val model = Vault.get(context, "eleven_model")
+            .ifBlank { "eleven_flash_v2_5" }
+
+        return request(
+            "https://api.elevenlabs.io/v1/text-to-speech/$voice/stream?output_format=mp3_44100_128",
+            mapOf(
+                "xi-api-key" to key,
+                "Accept" to "audio/mpeg"
+            ),
+            JSONObject()
+                .put("text", text.take(3000))
+                .put("model_id", model)
+                .put("voice_settings", JSONObject()
+                    .put("stability", 0.48)
+                    .put("similarity_boost", 0.78))
+        )
+    }
+
     fun speak(context: Context, text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val mine = ++round
         speaking = true
-        phoneSpeak(context.applicationContext, text, mine, done, failed)
+
+        if (Vault.get(context, "eleven").isBlank()) {
+            phoneSpeak(context.applicationContext, text, mine, done, failed)
+            return
+        }
+
+        Thread {
+            val file = File(context.cacheDir, "jarvis-eleven-$mine.mp3")
+            try {
+                val audio = elevenAudio(context, text)
+                check(audio.isNotEmpty()) { "ElevenLabs returned empty audio." }
+                file.writeBytes(audio)
+
+                main.post {
+                    if (mine != round) {
+                        file.delete()
+                        return@post
+                    }
+
+                    try {
+                        onlineFile = file
+                        val mp = MediaPlayer()
+                        onlinePlayer = mp
+
+                        mp.setOnPreparedListener {
+                            if (mine == round) {
+                                voiceError = ""
+                                lastVoice = "ElevenLabs"
+                                it.start()
+                            } else {
+                                runCatching { it.release() }
+                                file.delete()
+                            }
+                        }
+
+                        mp.setOnCompletionListener {
+                            if (mine == round) {
+                                onlinePlayer = null
+                                onlineFile = null
+                                runCatching { it.release() }
+                                file.delete()
+                                speaking = false
+                                done()
+                            }
+                        }
+
+                        mp.setOnErrorListener { failedPlayer, _, _ ->
+                            runCatching { failedPlayer.release() }
+                            onlinePlayer = null
+                            onlineFile = null
+                            file.delete()
+                            if (mine == round) {
+                                voiceError = "ElevenLabs playback failed; using phone voice."
+                                phoneSpeak(context.applicationContext, text, mine, done, failed)
+                            }
+                            true
+                        }
+
+                        mp.setDataSource(file.absolutePath)
+                        mp.prepareAsync()
+                    } catch (e: Exception) {
+                        onlinePlayer = null
+                        onlineFile = null
+                        file.delete()
+                        voiceError = "ElevenLabs playback failed: ${e.message?.take(100)}"
+                        phoneSpeak(context.applicationContext, text, mine, done, failed)
+                    }
+                }
+            } catch (e: Exception) {
+                file.delete()
+                main.post {
+                    if (mine == round) {
+                        voiceError = "ElevenLabs unavailable: ${e.message?.take(100)}"
+                        phoneSpeak(context.applicationContext, text, mine, done, failed)
+                    }
+                }
+            }
+        }.start()
     }
 
     private var phone: TextToSpeech? = null
@@ -204,6 +312,11 @@ object Providers {
         waiting = null
         phoneEnd = null
         runCatching { phone?.stop() }
+        runCatching { onlinePlayer?.stop() }
+        runCatching { onlinePlayer?.release() }
+        onlinePlayer = null
+        runCatching { onlineFile?.delete() }
+        onlineFile = null
     }
 
     // ---------- coding and thinking ----------
@@ -311,7 +424,13 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
-            "voice" -> "Phone text-to-speech is active."
+            "voice" -> if (Vault.get(context, "eleven").isNotBlank()) {
+                val audio = elevenAudio(context, "JARVIS voice test.")
+                check(audio.isNotEmpty()) { "Empty audio response." }
+                "PASS: ElevenLabs returned ${audio.size / 1000} KB of audio."
+            } else {
+                "Phone TTS is active. Add an ElevenLabs key to enable cloud voice."
+            }
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."

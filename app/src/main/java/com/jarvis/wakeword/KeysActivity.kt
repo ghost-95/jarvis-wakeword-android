@@ -24,6 +24,13 @@ class KeysActivity : Activity() {
         boxes.clear()
         val page = HudDesign.page(this)
         page.addView(HudDesign.heading(this, "API KEYS", "ENCRYPTED ON THIS PHONE"))
+        page.addView(HudDesign.text(
+            this,
+            ApiManager.summary(this),
+            11f,
+            HudDesign.MUTED
+        ))
+
 
         fun section(title: String, note: String, test: String, vararg fields: Pair<String, String>) {
             page.addView(HudDesign.section(this, title))
@@ -59,6 +66,13 @@ class KeysActivity : Activity() {
 
         section("Brain: Groq", "console.groq.com → API Keys. Default model: openai/gpt-oss-20b.",
             "groq", "groq" to "Groq API key", "groq_model" to "Model (blank = openai/gpt-oss-20b)")
+
+        section("Voice: ElevenLabs",
+            "elevenlabs.io → Developers → API Keys. Default model: eleven_flash_v2_5. Phone TTS remains the fallback.",
+            "voice",
+            "eleven" to "ElevenLabs API key",
+            "eleven_voice" to "Voice ID (optional)",
+            "eleven_model" to "Model (optional; default eleven_flash_v2_5)")
 
         HudDesign.action(
             this,
