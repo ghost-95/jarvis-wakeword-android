@@ -126,7 +126,7 @@ object Providers {
         if (voice.isNotBlank()) body.put("reference_id", voice)
         return request(
             "https://api.fish.audio/v1/tts",
-            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to "s3-pro-free"),
+            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to Vault.get(context, "fish_model").ifBlank { "s3-pro-free" }),
             body
         )
     }
