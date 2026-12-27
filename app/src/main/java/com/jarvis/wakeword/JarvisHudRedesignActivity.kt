@@ -14,77 +14,78 @@ import android.widget.*
 import java.util.Calendar
 
 class JarvisHudRedesignActivity : Activity() {
-    private val bgDark = Color.parseColor("#050D16")
-    private val cardBg = Color.parseColor("#0B1A2B")
+    private val bgDark = Color.parseColor("#040B14")
+    private val cardBg = Color.parseColor("#0A1929")
     private val cyan = Color.parseColor("#38E8FF")
     private val emerald = Color.parseColor("#34D399")
+    private val red = Color.parseColor("#EF4444")
     private val textPrimary = Color.parseColor("#E6F7FF")
     private val textMuted = Color.parseColor("#7CA2B8")
 
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var rootFrame: FrameLayout
     private lateinit var contentFrame: FrameLayout
     private lateinit var subtitleText: TextView
-    private lateinit var statusBanner: TextView
-    private lateinit var ideaCard: TextView
+    private lateinit var briefingBanner: TextView
     private lateinit var orbitalView: OrbitalBrainView
     private val tabButtons = mutableMapOf<String, TextView>()
-    private var diagnosticsDone = false
-    private val diagnosticLog = mutableListOf<String>()
+    private var lockOverlay: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         orbitalView = OrbitalBrainView(this).apply {
-            spinSpeedMultiplier = 2.4f
+            spinSpeedMultiplier = 2.6f
+            wakePhase = true
             onAgentTap = { agent ->
-                Toast.makeText(
-                    this@JarvisHudRedesignActivity,
-                    "${agent.name} • ${agent.role} [${agent.status}]",
-                    Toast.LENGTH_SHORT
-                ).show()
+                when (agent.id) {
+                    "friday" -> selectTab("REPORT")
+                    "ultron" -> triggerUltronPowerDown()
+                    else -> Toast.makeText(
+                        this@JarvisHudRedesignActivity,
+                        "${agent.name} • ${agent.role} [${agent.status}]",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
 
-        val root = LinearLayout(this).apply {
+        val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgDark)
-            setPadding(dp(12), dp(14), dp(12), dp(10))
+            setPadding(dp(12), dp(12), dp(12), dp(10))
         }
 
-        root.addView(TextView(this).apply {
-            text = "J.A.R.V.I.S."
-            textSize = 24f
+        shell.addView(TextView(this).apply {
+            text = "J.A.R.V.I.S. • COMMAND CENTRE"
+            textSize = 20f
             setTextColor(textPrimary)
             gravity = Gravity.CENTER
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.2f
+            letterSpacing = 0.14f
         })
 
         subtitleText = TextView(this).apply {
-            text = "INITIALIZING DIAGNOSTICS • SCANNING 7 CORE AGENTS..."
+            text = "WAKE RING • SCANNING 7 AGENTS..."
             textSize = 11f
             setTextColor(cyan)
             gravity = Gravity.CENTER
             typeface = Typeface.MONOSPACE
-            setPadding(0, dp(2), 0, dp(8))
+            setPadding(0, dp(2), 0, dp(6))
         }
-        root.addView(subtitleText)
+        shell.addView(subtitleText)
 
-        val tabs = listOf("HOME", "VORTEX", "MISSION HUB", "INTEL", "SYSTEM")
+        val tabs = listOf("COMMAND", "3D", "VERTICALS", "REPORT", "PROJECTS")
         val tabScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val tabRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
+        val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabs.forEach { name ->
             val btn = TextView(this).apply {
-                text = "[ $name ]"
-                textSize = 11f
+                text = name
+                textSize = 10.5f
                 typeface = Typeface.MONOSPACE
-                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setPadding(dp(11), dp(6), dp(11), dp(6))
                 layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(6) }
                 setOnClickListener { selectTab(name) }
             }
@@ -92,11 +93,11 @@ class JarvisHudRedesignActivity : Activity() {
             tabRow.addView(btn)
         }
         tabScroll.addView(tabRow)
-        root.addView(tabScroll)
+        shell.addView(tabScroll)
 
-        statusBanner = TextView(this).apply {
-            text = "Running background check..."
-            textSize = 12f
+        briefingBanner = TextView(this).apply {
+            text = "Wake up, Jarvis... running background diagnostics."
+            textSize = 11.5f
             setTextColor(textPrimary)
             typeface = Typeface.MONOSPACE
             background = pill(cardBg, cyan, 1, 10)
@@ -105,64 +106,79 @@ class JarvisHudRedesignActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
         }
-        root.addView(statusBanner)
-
-        ideaCard = TextView(this).apply {
-            visibility = View.GONE
-            textSize = 11.5f
-            setTextColor(emerald)
-            typeface = Typeface.MONOSPACE
-            background = pill(Color.parseColor("#0A221C"), emerald, 1, 10)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-        }
-        root.addView(ideaCard)
+        shell.addView(briefingBanner)
 
         contentFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = dp(6) }
         }
-        root.addView(contentFrame)
+        shell.addView(contentFrame)
 
-        val chips = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, dp(6))
+        val dockScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(4), 0, dp(4))
         }
-        listOf("RE-SCAN", "TALK", "TEXT CHAT", "END SESSION").forEach { label ->
-            val v = chip(label)
-            if (label == "RE-SCAN") v.setOnClickListener { runBootDiagnostics() }
-            chips.addView(v)
+        val dockRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        orbitalView.agents.forEach { agent ->
+            val badge = TextView(this).apply {
+                text = "${agent.name}\n${agent.role}"
+                textSize = 9.5f
+                gravity = Gravity.CENTER
+                setTextColor(textPrimary)
+                typeface = Typeface.MONOSPACE
+                background = pill(cardBg, agent.color, 1, 8)
+                setPadding(dp(9), dp(6), dp(9), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    if (agent.id == "friday") selectTab("REPORT")
+                    else if (agent.id == "ultron") triggerUltronPowerDown()
+                    else Toast.makeText(this@JarvisHudRedesignActivity, "${agent.name} standing by", Toast.LENGTH_SHORT).show()
+                }
+            }
+            dockRow.addView(badge)
         }
-        root.addView(chips)
+        dockScroll.addView(dockRow)
+        shell.addView(dockScroll)
 
-        val inputBar = LinearLayout(this).apply {
+        val actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = pill(cardBg, cyan, 1, 24)
-            setPadding(dp(14), dp(8), dp(8), dp(8))
+            background = pill(cardBg, cyan, 1, 22)
+            setPadding(dp(12), dp(6), dp(8), dp(6))
         }
-        inputBar.addView(TextView(this).apply {
-            text = "Awaiting your command, Sir..."
+        actionBar.addView(TextView(this).apply {
+            text = "Awaiting command... (\"Load report\" / \"Power down\")"
             setTextColor(textMuted)
-            textSize = 13f
+            textSize = 11.5f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        inputBar.addView(TextView(this).apply {
-            text = "🎙"
-            textSize = 16f
-            gravity = Gravity.CENTER
-            background = pill(Color.parseColor("#0F2D42"), cyan, 2, 20)
-            layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+        actionBar.addView(TextView(this).apply {
+            text = "REPORT"
+            textSize = 10f
+            setTextColor(emerald)
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { selectTab("REPORT") }
         })
-        root.addView(inputBar)
+        actionBar.addView(TextView(this).apply {
+            text = "LOCK"
+            textSize = 10f
+            setTextColor(red)
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { triggerUltronPowerDown() }
+        })
+        shell.addView(actionBar)
 
-        setContentView(root)
-        selectTab("HOME")
-        runBootDiagnostics()
+        rootFrame = FrameLayout(this)
+        rootFrame.addView(shell)
+        setContentView(rootFrame)
+
+        selectTab("COMMAND")
+        runBootSequence()
     }
 
     override fun onDestroy() {
@@ -170,56 +186,53 @@ class JarvisHudRedesignActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun runBootDiagnostics() {
-        diagnosticsDone = false
-        diagnosticLog.clear()
-        ideaCard.visibility = View.GONE
-        orbitalView.spinSpeedMultiplier = 2.4f
+    private fun runBootSequence() {
+        lockOverlay?.let { rootFrame.removeView(it) }
+        lockOverlay = null
+        orbitalView.wakePhase = true
+        orbitalView.spinSpeedMultiplier = 2.6f
         orbitalView.agents.forEach { it.status = "CHECKING..." }
-        subtitleText.text = "RUNNING DIAGNOSTICS • CHECKING AGENTS..."
-        statusBanner.text = "Scanning core systems & cloud voice pipeline..."
-        statusBanner.background = pill(cardBg, cyan, 1, 10)
 
-        val steps = orbitalView.agents
-        steps.forEachIndexed { idx, agent ->
+        handler.postDelayed({
+            orbitalView.wakePhase = false
+            orbitalView.spinSpeedMultiplier = 1.6f
+            orbitalView.invalidate()
+        }, 1600L)
+
+        orbitalView.agents.forEachIndexed { idx, agent ->
             handler.postDelayed({
                 agent.status = "ONLINE"
-                diagnosticLog.add("✓ ${agent.name} (${agent.role}) — Nominal")
-                statusBanner.text = "Checking ${agent.name}... (${idx + 1}/${steps.size} OK)"
+                briefingBanner.text = "Diagnostics: ${agent.name} online (${idx + 1}/7)"
                 orbitalView.invalidate()
 
-                if (idx == steps.lastIndex) {
-                    diagnosticsDone = true
+                if (idx == orbitalView.agents.lastIndex) {
                     orbitalView.spinSpeedMultiplier = 1f
-                    val greeting = contextualGreeting()
-                    subtitleText.text = "AVENGERS PROTOCOL • 7/7 AGENTS ONLINE"
-                    statusBanner.text = "$greeting\nAll 7 core agents verified and standing by."
-                    statusBanner.background = pill(Color.parseColor("#0B202E"), emerald, 1, 10)
-                    ideaCard.text = proactiveIdea()
-                    ideaCard.visibility = View.VISIBLE
+                    val session = sessionLabel()
+                    subtitleText.text = "COMMAND CENTRE • 7/7 AGENTS ONLINE"
+                    briefingBanner.text = "$session, sir. 39 items need you today: 12 decisions to approve and 27 tasks. FRIDAY has prepared the daily report. Would you like to see it?"
+                    briefingBanner.background = pill(Color.parseColor("#0A222E"), emerald, 1, 10)
                 }
-            }, (idx + 1) * 420L)
+            }, 1800L + (idx + 1) * 350L)
         }
     }
 
-    private fun contextualGreeting(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return when (hour) {
-            in 5..11 -> "Good morning, Sir."
-            in 12..16 -> "Good afternoon, Sir."
-            in 17..21 -> "Good evening, Sir."
-            else -> "Late session, Sir."
+    private fun triggerUltronPowerDown() {
+        val curtain = UltronLockCurtainView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnClickListener { runBootSequence() }
         }
+        lockOverlay = curtain
+        rootFrame.addView(curtain)
+        Toast.makeText(this, "ULTRON: Powering down & locking session (tap to wake)", Toast.LENGTH_SHORT).show()
     }
 
-    private fun proactiveIdea(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return when (hour) {
-            in 5..11 -> "💡 IDEA: Want FRIDAY to run a quick morning brief while STEVE checks your latest build?"
-            in 12..16 -> "💡 IDEA: ORACLE can queue your open tasks and check audio routing before your next session."
-            in 17..21 -> "💡 IDEA: DR. STRANGE recommends checking cloud voice keys (Fish / ElevenLabs) for zero-latency replies."
-            else -> "💡 IDEA: Want me to log tonight's updates into MISSION HUB and switch to quiet standby?"
-        }
+    private fun sessionLabel(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..21 -> "Good evening"
+        else -> "Late night session"
     }
 
     private fun selectTab(name: String) {
@@ -229,151 +242,98 @@ class JarvisHudRedesignActivity : Activity() {
             v.background = pill(
                 if (active) Color.parseColor("#0E2A3D") else cardBg,
                 if (active) cyan else Color.parseColor("#1D394E"),
-                1, 14
+                1, 12
             )
         }
         contentFrame.removeAllViews()
-        when (name) {
-            "HOME" -> contentFrame.addView(buildHomeTab())
-            "VORTEX" -> contentFrame.addView(buildVortexTab())
-            "MISSION HUB" -> contentFrame.addView(buildMissionTab())
-            "INTEL" -> contentFrame.addView(buildIntelTab())
-            "SYSTEM" -> contentFrame.addView(buildSystemTab())
-        }
+        contentFrame.addView(
+            when (name) {
+                "REPORT" -> buildReportTab()
+                "3D" -> buildOrbitalStage("3D CORE • ORBITAL TELEMETRY")
+                "VERTICALS" -> buildKpiGrid("VERTICALS", listOf("150\nSIGNALS", "108\nACTIVE", "7\nAGENTS"))
+                "PROJECTS" -> buildKpiGrid("PROJECTS", listOf("39\nITEMS", "12\nAPPROVALS", "27\nTASKS"))
+                else -> buildCommandTab()
+            }
+        )
     }
 
-    private fun buildHomeTab(): View {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-        }
+    private fun buildCommandTab(): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        topRow.addView(metricBox("39\nNEEDS YOU"))
+        topRow.addView(metricBox("12\nDECISIONS"))
+        topRow.addView(metricBox("27\nTASKS"))
+        col.addView(topRow)
+
         (orbitalView.parent as? ViewGroup)?.removeView(orbitalView)
-        orbitalView.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        )
+        orbitalView.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         col.addView(orbitalView)
+
         col.addView(SpectrumWaveView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34))
         })
         return col
     }
 
-    private fun buildVortexTab(): View {
-        val scroll = ScrollView(this)
+    private fun buildOrbitalStage(title: String): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(NeuralVortexView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(220)
-            )
+        col.addView(TextView(this).apply {
+            text = title
+            textSize = 11f
+            setTextColor(cyan)
+            typeface = Typeface.MONOSPACE
         })
-        col.addView(card("LIVE AUDIO SPECTRUM", SpectrumWaveView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36))
-        }))
-        val metrics = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("NEURAL SYNC\n98.4%", "LATENCY\n18ms", "CHANNELS\n7/7").forEach {
-            metrics.addView(metricBox(it))
-        }
-        col.addView(metrics)
-        col.addView(textCard(
-            "COGNITIVE ROUTING STREAM",
-            "• Boot diagnostics verified\n• Cloud voice pipeline ready (Fish / ElevenLabs)\n• Awaiting command..."
-        ))
-        scroll.addView(col)
-        return scroll
+        (orbitalView.parent as? ViewGroup)?.removeView(orbitalView)
+        orbitalView.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        col.addView(orbitalView)
+        return col
     }
 
-    private fun buildMissionTab(): View {
+    private fun buildKpiGrid(title: String, items: List<String>): View {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        items.forEach { row.addView(metricBox(it)) }
+        col.addView(row)
+        col.addView(panel(title, "Synced with Avengers 7-agent roster and waiting for command."))
+        return col
+    }
+
+    private fun buildReportTab(): View {
         val scroll = ScrollView(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val counters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("ORACLE\nONLINE", "STEVE\nREADY", "QUEUED\n3").forEach {
-            counters.addView(metricBox(it))
-        }
-        col.addView(counters)
-        col.addView(textCard("ORACLE • WORKFLOW AUTOMATION", "Monitoring queued tasks & background approvals"))
-        col.addView(textCard("STEVE • BUILD OPERATIONS", "Ready for Termux patches, Git pushes & Gradle checks"))
-        col.addView(textCard("MISSION #042 • SYSTEM DIAGNOSTICS", "Active • All 7 core agents reporting nominal"))
+        col.addView(panel("DAILY REPORT • FRIDAY", "Today's report onscreen: 12 approval items queued, 27 tasks triaged, and zero critical blockers."))
+        col.addView(panel("CHIP & SUPPLY BRIEF", "Executive summary card ready for voice readout or dismissal."))
+        col.addView(panel("ACTION QUEUE", "• Approve 12 pending items\n• Review 27 active tasks\n• Say \"Ultron, power down\" to lock"))
         scroll.addView(col)
         return scroll
     }
 
-    private fun buildIntelTab(): View {
-        val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(IntelRadarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180))
-        })
-        col.addView(textCard("FRIDAY • BRIEFINGS & INTEL", "Daily summaries and high-signal alerts"))
-        col.addView(textCard("ZEUS • LEADS & OUTREACH", "Background specialist assigned to Intel tab"))
-        col.addView(textCard("HERMES • PORTFOLIO & TRADES", "Background specialist assigned to Intel tab"))
-        col.addView(textCard("SPECTRE & LUTHOR • CONTRACTS & SUBS", "Background specialists assigned to Intel tab"))
-        scroll.addView(col)
-        return scroll
-    }
-
-    private fun buildSystemTab(): View {
-        val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val logText = if (diagnosticLog.isEmpty()) "Diagnostics in progress..." else diagnosticLog.joinToString("\n")
-        col.addView(textCard("BACKGROUND DIAGNOSTICS LOG", logText))
-        col.addView(textCard("ULTRON • DEVICE & SECURITY", "Audio routing, wake-word guard & device controls"))
-        col.addView(textCard("DR. STRANGE • HEALTH & ALERTS", "API key status, TTS errors & service checks"))
-        col.addView(textCard("HERALD • COMMS & SCHEDULE", "Messages, reminders & meeting briefs"))
-        scroll.addView(col)
-        return scroll
-    }
-
-    private fun card(title: String, child: View): View = LinearLayout(this).apply {
+    private fun panel(title: String, body: String): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = pill(cardBg, Color.parseColor("#1D394E"), 1, 12)
+        background = pill(cardBg, Color.parseColor("#1D394E"), 1, 10)
         setPadding(dp(12), dp(10), dp(12), dp(10))
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(8) }
         addView(TextView(this@JarvisHudRedesignActivity).apply {
-            text = title
-            textSize = 11f
-            setTextColor(cyan)
-            typeface = Typeface.MONOSPACE
-            setPadding(0, 0, 0, dp(4))
+            text = title; textSize = 11f; setTextColor(cyan); typeface = Typeface.MONOSPACE
         })
-        addView(child)
+        addView(TextView(this@JarvisHudRedesignActivity).apply {
+            text = body; textSize = 12f; setTextColor(textPrimary); setPadding(0, dp(4), 0, 0)
+        })
     }
-
-    private fun textCard(title: String, body: String): View = card(
-        title,
-        TextView(this).apply {
-            text = body
-            textSize = 12f
-            setTextColor(textPrimary)
-        }
-    )
 
     private fun metricBox(label: String): View = TextView(this).apply {
         text = label
-        textSize = 12f
+        textSize = 11.5f
         gravity = Gravity.CENTER
         setTextColor(textPrimary)
         typeface = Typeface.MONOSPACE
-        background = pill(cardBg, Color.parseColor("#1D394E"), 1, 10)
-        setPadding(dp(6), dp(10), dp(6), dp(10))
+        background = pill(cardBg, Color.parseColor("#1D394E"), 1, 9)
+        setPadding(dp(6), dp(8), dp(6), dp(8))
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginEnd = dp(4); marginStart = dp(4); bottomMargin = dp(8)
+            marginEnd = dp(4); marginStart = dp(4)
         }
-    }
-
-    private fun chip(label: String): View = TextView(this).apply {
-        text = "[ $label ]"
-        textSize = 9.5f
-        setTextColor(textPrimary)
-        typeface = Typeface.MONOSPACE
-        background = pill(cardBg, Color.parseColor("#244861"), 1, 8)
-        setPadding(dp(7), dp(5), dp(7), dp(5))
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { marginEnd = dp(5) }
     }
 
     private fun pill(fill: Int, stroke: Int, strokeDp: Int, radiusDp: Int) = GradientDrawable().apply {
