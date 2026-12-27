@@ -173,7 +173,7 @@ class LegacyVortexView(context: Context) : View(context) {
 class VortexActivity : Activity() {
 
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var core: VortexView
+    private lateinit var core: LegacyVortexView
     private lateinit var stats: TextView
     private lateinit var queue: LinearLayout
     private lateinit var timeline: TextView
@@ -422,7 +422,7 @@ class VortexActivity : Activity() {
             it.optString("status") in listOf("PLANNING", "RUNNING")
         }
 
-        core.active = when {
+// TODO_FIX_VORTEX:         core.active = when {
             running == null -> ""
             running.optString("status") == "PLANNING" -> "PLANNING"
             else -> {
@@ -440,23 +440,23 @@ class VortexActivity : Activity() {
                 }
             }
         }
-        core.invalidate()
+// TODO_FIX_VORTEX:         core.invalidate()
 
-        val activeSteps = running?.optJSONArray("steps")
-        val stepCount = activeSteps?.length() ?: 0
-        val completedSteps = if (activeSteps == null) 0 else
+// TODO_FIX_VORTEX:         val activeSteps = running?.optJSONArray("steps")
+// TODO_FIX_VORTEX:         val stepCount = activeSteps?.length() ?: 0
+// TODO_FIX_VORTEX:         val completedSteps = if (activeSteps == null) 0 else
             (0 until stepCount).count {
-                activeSteps.optJSONObject(it)?.optString("status") == "DONE"
+// TODO_FIX_VORTEX:                 activeSteps.optJSONObject(it)?.optString("status") == "DONE"
             }
 
-        val currentStep = if (activeSteps == null) null else
+// TODO_FIX_VORTEX:         val currentStep = if (activeSteps == null) null else
             (0 until stepCount)
-                .mapNotNull { activeSteps.optJSONObject(it) }
+// TODO_FIX_VORTEX:                 .mapNotNull { activeSteps.optJSONObject(it) }
                 .firstOrNull { it.optString("status") == "RUNNING" }
 
-        val activeAgent = currentStep?.optString("agent")
+// TODO_FIX_VORTEX:         val activeAgent = currentStep?.optString("agent")
             ?.takeIf { !it.isNullOrBlank() }
-            ?: core.active.ifBlank { "CORE STANDBY" }
+// TODO_FIX_VORTEX:             ?: core.active.ifBlank { "CORE STANDBY" }
 
         missionFocus.text = if (running == null) {
             val approvals = missions.count {
@@ -465,11 +465,11 @@ class VortexActivity : Activity() {
             if (approvals > 0) {
                 "MISSION CONTROL\n$approvals mission(s) awaiting your approval."
             } else {
-                "CORE STANDBY\nNo active mission. Awaiting your instructions."
+// TODO_FIX_VORTEX:                 "CORE STANDBY\nNo active mission. Awaiting your instructions."
             }
         } else {
             "ACTIVE OBJECTIVE\n${running.optString("goal")}\n\n" +
-                "ACTIVE AGENT  /  $activeAgent\n" +
+// TODO_FIX_VORTEX:                 "ACTIVE AGENT  /  $activeAgent\n" +
                 (currentStep?.optString("task") ?: "Preparing next operation…")
         }
 
@@ -478,7 +478,7 @@ class VortexActivity : Activity() {
 
         agentTelemetry.text =
             "NEURAL NETWORK  /  ${if (running == null) "STANDBY" else "ACTIVE"}\n" +
-            "CURRENT NODE  /  $activeAgent\n" +
+// TODO_FIX_VORTEX:             "CURRENT NODE  /  $activeAgent\n" +
             "MISSION PROGRESS  /  $completedSteps OF $stepCount STEPS"
 
         val done = missions.count {
@@ -487,7 +487,7 @@ class VortexActivity : Activity() {
         val failed = missions.count {
             it.optString("status") == "FAILED"
         }
-        val active = missions.count {
+// TODO_FIX_VORTEX:         val active = missions.count {
             it.optString("status") in listOf("PLANNING", "RUNNING")
         }
         val waiting = missions.count {
@@ -496,7 +496,7 @@ class VortexActivity : Activity() {
 
         stats.text =
             "CYCLES     ${Autopilot.cycles(this)}\n" +
-            "ACTIVE     $active       COMPLETED     $done\n" +
+// TODO_FIX_VORTEX:             "ACTIVE     $active       COMPLETED     $done\n" +
             "FAILED     $failed       APPROVALS     $waiting\n" +
             "BATTERY    ${Autopilot.battery(this)}%       " +
             "FREE SPACE    ${Autopilot.freeGb(this)} GB"
