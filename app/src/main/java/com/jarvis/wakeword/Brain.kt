@@ -231,7 +231,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             val remember = Regex("^(?:please )?(?:remember(?: that)?|yaad rakhna)\\s+(.+)", RegexOption.IGNORE_CASE)
                 .find(message)
             val research = Regex(
-                "^(?:please )?(?:research|search for|search|look up|find|find me|show me|watch|play|listen to|latest news about|news about|price of|score of|scores for|fixtures for|standings for|match updates for|gold price|silver price|crude oil price|commodity price of)\\s+(.+)",
+                "^(?:please )?(?:research|search for|search|look up|find|find me|show me|watch|play|listen to|latest news about|news about|price of|score of|scores for|live score(?: of| for)?|what is the score(?: of| for)?|what's the score(?: of| for)?|current score(?: of| for)?|is there a live|who is winning|fixtures for|standings for|match updates for|today's match|gold price|silver price|crude oil price|commodity price of)\\s+(.+)",
                 RegexOption.IGNORE_CASE
             )
                 .find(message)
@@ -1037,6 +1037,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         )
 
         val evidence = buildString {
+            appendLine("TODAY'S DATE FOR VERIFICATION: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm z", java.util.Locale.ENGLISH).format(java.util.Date()) + " — Prioritize LIVE/today's match or news; NEVER report an older match in a series as the latest!")
             appendLine("Search category: ${result.category.name}")
             appendLine("Original request: ${result.originalQuery}")
             appendLine("Search query: ${result.refinedQuery}")

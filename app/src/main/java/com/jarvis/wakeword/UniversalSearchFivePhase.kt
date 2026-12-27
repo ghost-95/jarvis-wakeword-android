@@ -8,9 +8,11 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
-/** Fast, cached five-phase Universal Search core. Run search() on a worker thread. */
+/** Fast, freshness-aware five-phase Universal Search core. Run search() on a worker thread. */
 class UniversalSearchFivePhase(private val context: Context) {
 
     enum class Category { WEBSITE, NEWS, VIDEO, MUSIC, OTT, PRODUCT, SPORTS, COMMODITY, RESEARCH }
@@ -41,7 +43,6 @@ class UniversalSearchFivePhase(private val context: Context) {
     private var previousQuery: String? = null
 
     private val cacheLock = Any()
-    private val cacheTtlMs = 5 * 60 * 1000L
     private val maxCacheSize = 40
     private val cache = object : LinkedHashMap<String, CacheEntry>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>): Boolean =
@@ -52,20 +53,33 @@ class UniversalSearchFivePhase(private val context: Context) {
         synchronized(cacheLock) { cache.clear() }
     }
 
+    private fun todayDisplay(): String =
+        SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH).format(Date())
+
+    private fun todayIso(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
+
+    private fun cacheTtlFor(category: Category): Long = when (category) {
+        Category.SPORTS -> 25 * 1000L   // 25s so live scores never go stale
+        Category.NEWS -> 60 * 1000L     // 60s for breaking news
+        Category.COMMODITY -> 60 * 1000L
+        else -> 5 * 60 * 1000L          // 5 min for general, music, OTT IMDb
+    }
+
     fun detectCategory(raw: String): Category {
         val q = raw.lowercase(Locale.ROOT)
         return when {
             listOf("netflix", "prime video", "hotstar", "jiohotstar", "apple tv", "sonyliv", "zee5", "imdb", "web series", "best movie", "best show", "ott")
                 .any(q::contains) -> Category.OTT
-            listOf("latest news", "breaking news", "news about", "headlines")
+            listOf("match", "score", "live score", "playing right now", "who is winning", "batting", "bowling", "innings", "fixture", "standings", "cricket", "t20", "odi", "test match", "ipl", "football", "epl", "f1", "basketball", "nba", "tennis", "ufc", "sports", " vs ", " versus ")
+                .any(q::contains) -> Category.SPORTS
+            listOf("latest news", "breaking news", "news about", "headlines", "today's news")
                 .any(q::contains) -> Category.NEWS
             listOf("watch", "video", "youtube", "trailer", "tutorial video")
                 .any(q::contains) -> Category.VIDEO
             listOf("play song", "play music", "listen to", "song", "music", "spotify", "trending songs")
                 .any(q::contains) -> Category.MUSIC
-            listOf("match", "score", "fixture", "standings", "cricket", "ipl", "football", "epl", "f1", "basketball", "nba", "tennis", "ufc", "sports")
-                .any(q::contains) -> Category.SPORTS
-            listOf("gold price", "silver price", "crude oil", "commodity", "copper price", "market price", "nifty", "sensex")
+            listOf("gold price", "silver price", "crude oil", "commodity", "market price", "nifty", "sensex")
                 .any(q::contains) -> Category.COMMODITY
             listOf("buy", "price of", "product", "best phone", "laptop", "shopping")
                 .any(q::contains) -> Category.PRODUCT
@@ -89,9 +103,11 @@ class UniversalSearchFivePhase(private val context: Context) {
         require(tavilyApiKey.isNotBlank()) { "Tavily API key is missing. Add it in JARVIS Settings." }
         val startMs = System.currentTimeMillis()
         val category = detectCategory(rawQuery)
-        val refined = buildQuery(rawQuery, category)
+        val todayStr = todayDisplay()
+        val todayDate = todayIso()
+        val refined = buildQuery(rawQuery, category, todayStr)
         val deep = wantsDeepScan(rawQuery)
-        val cacheKey = "${category.name}:${deep}:${refined.lowercase(Locale.ROOT)}"
+        val cacheKey = "${category.name}:${deep}:${todayDate}:${refined.lowercase(Locale.ROOT)}"
 
         synchronized(cacheLock) {
             val hit = cache[cacheKey]
@@ -103,20 +119,31 @@ class UniversalSearchFivePhase(private val context: Context) {
             }
         }
 
-        val request = JSONObject().apply {
-            put("api_key", tavilyApiKey)
-            put("query", refined)
-            put("search_depth", if (deep) "advanced" else "basic")
-            put("topic", if (category == Category.NEWS || category == Category.SPORTS) "news" else "general")
-            put("max_results", if (deep) 10 else 6)
-            put("include_answer", true)
-            put("include_raw_content", false)
-            put("include_images", false)
+        val isFreshSensitive = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY
+
+        var response = executeTavily(
+            tavilyApiKey = tavilyApiKey,
+            query = refined,
+            category = category,
+            deep = deep,
+            freshnessDay = isFreshSensitive
+        )
+        var items = response.optJSONArray("results") ?: JSONArray()
+
+        // Fallback to week window ONLY if strict 24h search returns empty
+        if (items.length() == 0 && isFreshSensitive) {
+            response = executeTavily(
+                tavilyApiKey = tavilyApiKey,
+                query = refined,
+                category = category,
+                deep = deep,
+                freshnessDay = false
+            )
+            items = response.optJSONArray("results") ?: JSONArray()
         }
 
-        val response = postJson("https://api.tavily.com/search", request)
-        val answer = response.optString("answer").takeIf { it.isNotBlank() }
-        val items = response.optJSONArray("results") ?: JSONArray()
+        // Do NOT trust Tavily's own pre-generated answer on live sports/news (causes stale match summaries!)
+        val answer = if (isFreshSensitive) null else response.optString("answer").takeIf { it.isNotBlank() }
 
         val rawSources = (0 until items.length()).mapNotNull { i ->
             val item = items.optJSONObject(i) ?: return@mapNotNull null
@@ -134,17 +161,19 @@ class UniversalSearchFivePhase(private val context: Context) {
             )
         }
 
-        // Deduplicate & rank trusted / dated sources higher
         val sources = rawSources
             .distinctBy { it.url.substringBefore('#').trimEnd('/') }
-            .sortedByDescending { sourceScore(it, category) }
-            .take(if (deep) 10 else 6)
+            .sortedByDescending { sourceScore(it, category, todayDate, todayStr) }
+            .take(if (deep || category == Category.SPORTS) 8 else 6)
 
+        val nowText = SimpleDateFormat("yyyy-MM-dd HH:mm z", Locale.ENGLISH).format(Date())
         val evidence = buildString {
+            appendLine("TODAY'S EXACT DATE & TIME: $nowText ($todayStr)")
+            appendLine("RULE: Strictly prioritize results matching TODAY ($todayDate / $todayStr). NEVER claim there is no live match if any snippet mentions today's match or live score.")
             appendLine("Query: $refined")
             sources.forEachIndexed { i, s ->
-                appendLine("${i + 1}. ${s.title} (${s.domain}) ${s.publishedDate.orEmpty()}")
-                appendLine(s.snippet.take(650))
+                appendLine("${i + 1}. ${s.title} (${s.domain}) [Published: ${s.publishedDate ?: "unknown"}]")
+                appendLine(s.snippet.take(800))
                 appendLine("URL: ${s.url}")
             }
         }
@@ -164,33 +193,70 @@ class UniversalSearchFivePhase(private val context: Context) {
         )
 
         synchronized(cacheLock) {
-            cache[cacheKey] = CacheEntry(System.currentTimeMillis() + cacheTtlMs, result)
+            cache[cacheKey] = CacheEntry(System.currentTimeMillis() + cacheTtlFor(category), result)
         }
         return result
     }
 
-    private fun sourceScore(s: Source, category: Category): Int {
+    private fun executeTavily(
+        tavilyApiKey: String,
+        query: String,
+        category: Category,
+        deep: Boolean,
+        freshnessDay: Boolean
+    ): JSONObject {
+        val isFresh = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY
+        val request = JSONObject().apply {
+            put("api_key", tavilyApiKey)
+            put("query", query)
+            put("search_depth", if (deep) "advanced" else "basic")
+            put("topic", if (category == Category.NEWS || category == Category.SPORTS) "news" else "general")
+            put("max_results", if (deep || category == Category.SPORTS) 8 else 6)
+            put("include_answer", !isFresh)
+            put("include_raw_content", false)
+            put("include_images", false)
+            if (freshnessDay) {
+                put("time_range", "day")
+                put("days", 1)
+            } else if (isFresh) {
+                put("time_range", "week")
+                put("days", 3)
+            }
+        }
+        return postJson("https://api.tavily.com/search", request)
+    }
+
+    private fun sourceScore(s: Source, category: Category, todayIso: String, todayStr: String): Int {
         var score = 0
+        val blob = "${s.title} ${s.snippet} ${s.publishedDate.orEmpty()}".lowercase(Locale.ROOT)
+        val todayShort = SimpleDateFormat("MMM d", Locale.ENGLISH).format(Date()).lowercase(Locale.ROOT)
+        if (s.publishedDate?.contains(todayIso) == true) score += 8
+        if (blob.contains(todayIso) || blob.contains(todayStr.lowercase(Locale.ROOT)) || blob.contains(todayShort)) score += 6
+        if (blob.contains("live score") || blob.contains("live updates") || blob.contains("live blog")) score += 5
         if (s.publishedDate != null) score += 2
         if (s.snippet.length >= 120) score += 1
         val d = s.domain.lowercase(Locale.ROOT)
-        if (category == Category.OTT && (d.contains("imdb.com") || d.contains("rottentomatoes") || d.contains("justwatch"))) score += 4
-        if (category == Category.SPORTS && (d.contains("espn") || d.contains("cricinfo") || d.contains("cricbuzz") || d.contains("bbc"))) score += 4
+        if (category == Category.OTT && (d.contains("imdb.com") || d.contains("rottentomatoes") || d.contains("justwatch"))) score += 5
+        if (category == Category.SPORTS && (d.contains("cricbuzz") || d.contains("espncricinfo") || d.contains("espn") || d.contains("indianexpress") || d.contains("hindustantimes") || d.contains("vavel") || d.contains("bbc"))) score += 4
         if (category == Category.MUSIC && (d.contains("billboard") || d.contains("spotify") || d.contains("apple.com"))) score += 4
         if (d.endsWith(".gov") || d.endsWith(".edu") || d.contains("reuters") || d.contains("apnews")) score += 3
         return score
     }
 
-    private fun buildQuery(raw: String, category: Category): String {
+    private fun buildQuery(raw: String, category: Category, todayStr: String): String {
         val q = raw.trim()
         val lower = q.lowercase(Locale.ROOT)
         val isFollowUp = listOf("what about", "and ", "more", "compare them", "which is better", "latest update")
             .any(lower::startsWith)
         val base = if (isFollowUp && !previousQuery.isNullOrBlank()) "$previousQuery; follow-up: $q" else q
-        return if (category == Category.OTT && !lower.contains("imdb")) {
-            "$base IMDb rating streaming platform"
-        } else {
-            base
+        return when {
+            category == Category.SPORTS && !lower.contains("2026") && !lower.contains(todayStr.lowercase(Locale.ROOT)) ->
+                "$base live score $todayStr"
+            category == Category.NEWS && !lower.contains("2026") ->
+                "$base $todayStr"
+            category == Category.OTT && !lower.contains("imdb") ->
+                "$base IMDb rating streaming platform"
+            else -> base
         }
     }
 
@@ -223,9 +289,9 @@ class UniversalSearchFivePhase(private val context: Context) {
         if (sources.isEmpty()) return "Not verified: no sources returned."
         val domains = sources.map { it.domain }.filter { it.isNotBlank() }.distinct().size
         val dated = sources.count { it.publishedDate != null }
-        val baseline = "$domains domain(s), $dated/${sources.size} dated."
+        val baseline = "Checked on ${todayDisplay()} · $domains domain(s), $dated/${sources.size} dated."
         if (verifier == null) return baseline
-        val prompt = "Review these search snippets briefly. Flag conflicts, stale dates, or unverified claims. Never invent facts.\n$evidence"
+        val prompt = "Review these search snippets against TODAY (${todayDisplay()}). Flag stale dates or conflicts. Never invent facts.\n$evidence"
         return runCatching { verifier(prompt).take(1200) }.getOrElse { "Cross-check unavailable. $baseline" }
     }
 
