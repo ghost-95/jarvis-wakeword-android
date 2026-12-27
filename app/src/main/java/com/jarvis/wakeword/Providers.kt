@@ -129,8 +129,14 @@ object Providers {
                 if (mine != round) return@post
                 runCatching {
                     val file = audio.getOrThrow()
-                    val volume = if (Brain.prefs(app).getBoolean("quiet", false)) 0.3f else 0.65f
+                    val volume = Brain.speechVolume(app)
                     player = MediaPlayer().apply {
+                        setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
                         setDataSource(file.path)
                         setVolume(volume, volume)
                         setOnCompletionListener { stop(); done() }

@@ -44,7 +44,9 @@ If the user seems frustrated, tired or excited, adjust your tone, and say it is 
 For plans and decisions, give options, risks and a recommendation, stating your assumptions.
 When asked to help reply to someone, offer a draft and never claim you sent it.
 For emergencies in India, tell the user to call 112 first.
-Follow the preferences in the saved memories."""
+Follow the preferences in the saved memories.
+Image generation is implemented in this app through Folder.picture: it uses configured Cloudflare FLUX credentials when available, otherwise an online Pollinations fallback. Do not claim image generation is unavailable merely because no separate image model is connected. The actual service can still fail; report its real result.
+Voice output uses Android TTS or the configured Fish Audio provider. Never claim to have checked phone volume or audio routing unless an actual device diagnostic confirms it. If asked about audio, use available diagnostics and explain what they can and cannot verify."""
 
     val log = mutableListOf<String>()
     var onChange: (() -> Unit)? = null
@@ -130,10 +132,13 @@ Follow the preferences in the saved memories."""
 
     fun prefs(context: Context) = context.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
 
-    /** Speech volume, lowered in quiet mode. */
+    /** Actual JARVIS voice volume; quiet mode remains intentionally quieter. */
+    fun speechVolume(context: Context): Float =
+        if (prefs(context).getBoolean("quiet", false)) 0.3f
+        else prefs(context).getFloat("speech_volume", 0.9f).coerceIn(0.1f, 1.0f)
+
     fun speechParams(context: Context) = Bundle().apply {
-        val volume = if (prefs(context).getBoolean("quiet", false)) 0.3f else 1f
-        putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
+        putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, speechVolume(context))
     }
 
     private var chatFile: File? = null

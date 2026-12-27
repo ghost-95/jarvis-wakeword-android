@@ -2,6 +2,7 @@ package com.jarvis.wakeword
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.BatteryManager
@@ -14,6 +15,31 @@ object PhoneTools {
     fun handle(context: Context, message: String): String? {
         val text = message.lowercase().trim().trimEnd('.', '?', '!')
         val words = text.split(Regex("\\s+"))
+
+        if (text in listOf("audio status", "check audio", "check audio status", "sound status")) {
+            val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val current = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val maximum = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val percent = (current * 100 / maximum.coerceAtLeast(1))
+            val route = when {
+                manager.isBluetoothA2dpOn -> "Bluetooth audio"
+                manager.isWiredHeadsetOn -> "wired headphones"
+                else -> "phone speaker or active system audio route"
+            }
+            return "Media volume is $percent percent ($current of $maximum). Output route detected: $route. Check the phone's physical volume and Bluetooth settings if sound is still missing."
+        }
+
+        if (text in listOf("volume up", "increase volume", "turn up volume", "sound louder")) {
+            val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            manager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_RAISE,
+                AudioManager.FLAG_SHOW_UI
+            )
+            val current = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val maximum = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            return "Media volume increased. It is now ${(current * 100 / maximum.coerceAtLeast(1))} percent."
+        }
 
         if (words.size <= 8 && Regex("\\b(torch|flashlight)\\b").containsMatchIn(text)) {
             if (Regex("\\b(off|band|bandh|bujhao)\\b").containsMatchIn(text)) {

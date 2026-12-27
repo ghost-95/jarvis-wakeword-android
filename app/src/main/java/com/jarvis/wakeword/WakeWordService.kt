@@ -407,7 +407,7 @@ class WakeWordService : Service() {
             // Slightly quieter, so "Hey JARVIS" can be heard over the answer
             Brain.speechParams(this).apply {
                 val key = TextToSpeech.Engine.KEY_PARAM_VOLUME
-                putFloat(key, minOf(getFloat(key, 1f), 0.65f))
+                putFloat(key, Brain.speechVolume(this))
             },
             id
         )

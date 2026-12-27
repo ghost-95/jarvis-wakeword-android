@@ -1218,6 +1218,23 @@ class ChatActivity : Activity() {
             addView(model)
             addView(smart)
             addView(Button(this@ChatActivity).apply {
+                fun label(): String {
+                    val value = prefs.getFloat("speech_volume", 0.9f)
+                    return "JARVIS voice volume: ${(value * 100).toInt()}% (tap to change)"
+                }
+                text = label()
+                setOnClickListener {
+                    val current = prefs.getFloat("speech_volume", 0.9f)
+                    val next = when {
+                        current < 0.7f -> 0.85f
+                        current < 0.95f -> 1.0f
+                        else -> 0.65f
+                    }
+                    prefs.edit().putFloat("speech_volume", next).apply()
+                    text = label()
+                }
+            })
+            addView(Button(this@ChatActivity).apply {
                 text = "Import memories"
                 setOnClickListener {
                     val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
