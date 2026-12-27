@@ -117,13 +117,16 @@ object GeminiFileUpload {
 
             val code = upload.responseCode
             if (code !in 200..299) throw Exception(error(upload, code))
-            uploaded = JSONObject(upload.inputStream.bufferedReader().use { it.readText() })
+            val response = JSONObject(upload.inputStream.bufferedReader().use { it.readText() })
+            uploaded = response.optJSONObject("file") ?: response
         } finally {
             upload.disconnect()
         }
 
         val name = uploaded.optString("name")
-        if (name.isBlank()) throw Exception("Gemini uploaded the file but returned no file ID.")
+        if (name.isBlank()) {
+            throw Exception("Gemini accepted the upload but returned an unexpected response: ${uploaded.toString().take(500)}")
+        }
 
         // Wait until Gemini has finished processing videos and other asynchronous media.
         var current = uploaded
@@ -146,7 +149,8 @@ object GeminiFileUpload {
                 check.setRequestProperty("x-goog-api-key", apiKey)
                 val code = check.responseCode
                 if (code !in 200..299) throw Exception(error(check, code))
-                current = JSONObject(check.inputStream.bufferedReader().use { it.readText() })
+                val response = JSONObject(check.inputStream.bufferedReader().use { it.readText() })
+                current = response.optJSONObject("file") ?: response
             } finally {
                 check.disconnect()
             }
