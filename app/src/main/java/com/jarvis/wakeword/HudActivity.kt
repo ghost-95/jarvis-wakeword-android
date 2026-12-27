@@ -42,10 +42,16 @@ class HudActivity : Activity() {
 
     companion object {
         var visible = false
-        private val TABS = listOf("HOME", "VORTEX", "VOICE", "MISSIONS", "FINANCE", "GRAPH",
-            "MEMORY", "SEARCH", "SECURITY", "SETTINGS", "CODE LAB", "SKILLS", "SPORTS", "MUSIC", "OTT")
-        private val NAMES = mapOf("VOICE" to "VOICE MODE", "MISSIONS" to "MISSION HUB", "FINANCE" to "FINANCIAL INTEL",
-            "GRAPH" to "KNOWLEDGE GRAPH", "SECURITY" to "SECURITY GATE")
+        /** Five tabs. Every screen sits under one of them. */
+        private val GROUPS = linkedMapOf(
+            "HOME" to listOf("HOME"),
+            "CHAT" to listOf("CHAT", "VOICE", "SEARCH"),
+            "TASKS" to listOf("MISSIONS", "VORTEX", "FINANCE", "GRAPH", "CODE LAB"),
+            "MEDIA" to listOf("SPORTS", "MUSIC", "OTT"),
+            "SETTINGS" to listOf("SETTINGS", "SECURITY", "MEMORY", "SKILLS"))
+        private val TABS = GROUPS.values.flatten()
+        private val NAMES = mapOf("VOICE" to "VOICE", "CHAT" to "CHAT", "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
+            "GRAPH" to "GRAPH", "SECURITY" to "SECURITY")
         private val quotes = LinkedHashMap<String, String>()
         private var quotesAt = 0L
         private var report: Startup.Report? = null
@@ -71,7 +77,6 @@ class HudActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var title: TextView
     private lateinit var rightButton: FrameLayout
-    private lateinit var tabScroll: HorizontalScrollView
     private lateinit var subtitle: TextView
     private lateinit var tabs: LinearLayout
     private lateinit var body: LinearLayout
@@ -204,7 +209,7 @@ class HudActivity : Activity() {
     private fun reminders() = JSONArray(Brain.prefs(this).getString("reminders", "[]")).length()
 
     private fun signature() = "$tab $busy ${Missions.all(this)} ${Autopilot.events(this).lastOrNull()} " +
-        "${Autopilot.on(this)} ${Graph.links(this).size} ${Team.pending(this)} ${Team.agents(this).size}"
+        "${Autopilot.on(this)} ${Brain.log.size} ${Graph.links(this).size} ${Team.pending(this)} ${Team.agents(this).size}"
 
 
     // ---------- sizes and text, measured on the design images ----------
@@ -300,7 +305,7 @@ class HudActivity : Activity() {
 
     private fun result() {
         val answer = answers[tab] ?: return
-        if (tab == "CODE LAB") return
+        if (tab == "CODE LAB" || tab == "CHAT") return
         val view = text(answer, 13.5f).apply {
             background = shape("#0B1928", "#3C86A8", 12)
             setPadding(u(15), u(14), u(15), u(14))
@@ -348,11 +353,9 @@ class HudActivity : Activity() {
             addView(column(title, subtitle.apply { setPadding(0, u(4), 0, 0) }), LinearLayout.LayoutParams(0, -2, 1f))
             addView(rightButton, LinearLayout.LayoutParams(u(44), u(44)))
         }
-        tabs = LinearLayout(this)
-        tabScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(u(14), u(8), u(14), u(2))
-            addView(tabs)
+        tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(u(11), u(8), u(11), u(2))
         }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -388,7 +391,7 @@ class HudActivity : Activity() {
             fitsSystemWindows = true
             addView(header)
             addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
-            addView(tabScroll)
+            addView(tabs)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(8)) })
         }
@@ -409,40 +412,37 @@ class HudActivity : Activity() {
         popup.show()
     }
 
-    private fun badge(name: String, missions: List<JSONObject>) = when (name) {
-        "MISSIONS" -> "${active(missions).size} ACTIVE • ${missions.count { it.optString("status") == "COMPLETED" }} COMPLETED"
-        "MEMORY" -> "${Memory.get(this).all().size} ENCODED"
-        "GRAPH" -> Graph.links(this).let { links -> "${links.flatMap { listOf(it.from, it.to) }.distinct().size} NODES • ${links.size} LINKS" }
-        "VOICE" -> "LIVE • ${voiceState.uppercase()}"
-        "FINANCE" -> "SEC EDGAR"
-        "SEARCH" -> "5-PHASE DEEP SCAN"
-        "SECURITY" -> "GATE: ON"
-        "SETTINGS" -> "v3.9"
-        "CODE LAB" -> "CODING AGENT"
-        else -> ""
-    }
-
     private fun drawTabs(missions: List<JSONObject>) {
         tabs.removeAllViews()
-        TABS.forEach { name ->
+        val group = GROUPS.entries.first { tab in it.value }
+        val main = LinearLayout(this)
+        GROUPS.forEach { (name, pages) ->
+            val on = name == group.key
+            main.addView(text(name, 11.5f, if (on) "#8FE9FF" else "#9AB0C4", on).apply {
+                gravity = Gravity.CENTER
+                setSingleLine(true)
+                background = if (on) shape("#12354A", "#4FD8FF", 18, 1.8f) else shape("#0F1E2E", "#263E53", 18)
+                setPadding(u(2), u(11), u(2), u(11))
+                setOnClickListener { open(pages.first()) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(3); marginEnd = u(3) })
+        }
+        tabs.addView(main, LinearLayout.LayoutParams(-1, -2))
+        if (group.value.size < 2) return
+        val inner = LinearLayout(this)
+        group.value.forEach { name ->
             val on = name == tab
-            val accent = when (name) { "SECURITY", "FINANCE" -> HudDesign.AMBER; "GRAPH" -> HudDesign.PURPLE; else -> "#4FD8FF" }
-            val label = if (name == "HOME" && on) "CORE" else NAMES[name] ?: name
-            val plain = tab == "SEARCH" || tab == "GRAPH" || tab == "HOME" && !on
-            val chip = text(if (plain && tab != "HOME") label else "[ $label ]", 13f, if (on) "#8FE9FF" else "#9AB0C4", on).apply {
-                background = if (on) shape("#12354A", accent, 18, 1.8f) else shape("#0F1E2E", "#263E53", 18)
-                setPadding(u(14), u(10), u(14), u(10))
+            val chip = text(NAMES[name] ?: name, 11.5f, if (on) "#04131C" else "#9AB0C4", on).apply {
+                background = if (on) shape("#63DCFF", "#A8EEFF", 14) else shape("#0F1E2E", "#263E53", 14)
+                setPadding(u(13), u(7), u(13), u(7))
                 setOnClickListener { open(name) }
             }
-            val column = column(chip).apply { gravity = Gravity.CENTER_HORIZONTAL }
-            val note = if (on) badge(name, missions) else ""
-            if (note.isNotEmpty()) column.addView(text(note, 9f, "#04131C", true).apply {
-                background = shape(accent, accent, 9)
-                setPadding(u(8), u(3), u(8), u(3))
-            }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = -u(4) })
-            tabs.addView(column, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = u(9) })
-            if (on) column.post { tabScroll.smoothScrollTo(column.left - u(150), 0) }
+            inner.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = u(8) })
         }
+        tabs.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(u(3), u(8), u(3), 0)
+            addView(inner)
+        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun corner() {
@@ -476,6 +476,7 @@ class HudActivity : Activity() {
             "SECURITY" -> "Review security policy or audit log…"
             "CODE LAB" -> "Refine code or add a function…"
             "SPORTS" -> "Ask about a team or match…"
+            "CHAT" -> "Type a message…"
             "MUSIC" -> "Type a song or artist to play…"
             "OTT" -> "Ask what to watch…"
             "VOICE" -> "Speak now… J.A.R.V.I.S. is listening"
@@ -489,6 +490,7 @@ class HudActivity : Activity() {
             "MUSIC" -> musicScreen()
             "OTT" -> ottScreen()
             "VORTEX" -> vortexScreen(missions)
+            "CHAT" -> chatScreen()
             "VOICE" -> voiceScreen()
             "MISSIONS" -> missionScreen(missions)
             "FINANCE" -> financeScreen()
@@ -501,7 +503,7 @@ class HudActivity : Activity() {
             else -> codeScreen()
         }
         result()
-        scroll.post { scroll.scrollTo(0, y) }
+        if (tab != "CHAT") scroll.post { scroll.scrollTo(0, y) }
     }
 
     // ---------- shared cards ----------
@@ -995,6 +997,30 @@ class HudActivity : Activity() {
         chips("Interrupt" to { talk(WakeWordService.ACTION_INTERRUPT) }, "Change voice" to { screen(KeysActivity::class.java) },
             "Text chat" to { chat() }, "End session" to { talk(WakeWordService.ACTION_STANDBY) },
             "Talk" to { talk(WakeWordService.ACTION_TALK) }, "Voice log" to { command("voice log") })
+    }
+
+    private fun chatScreen() {
+        subtitle.text = "CHAT • TEXT AND VOICE IN ONE PLACE"
+        val lines = Brain.log.takeLast(24)
+        if (lines.isEmpty()) add(card("No messages yet", "Type below, or tap the microphone.", "chat"), 10)
+        lines.forEach { line ->
+            val mine = line.startsWith("YOU: ")
+            val words = line.substringBefore('\u0002').removePrefix("YOU: ").removePrefix("JARVIS: ")
+            val bubble = text(words, 13.5f).apply {
+                background = shape(if (mine) "#12354A" else "#0E1D2C", if (mine) "#3C86A8" else "#27445A", 12)
+                setPadding(u(14), u(12), u(14), u(12))
+                setTextIsSelectable(true)
+            }
+            body.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+                topMargin = u(8)
+                marginStart = u(if (mine) 70 else 18)
+                marginEnd = u(if (mine) 18 else 40)
+            })
+        }
+        if (busy) add(text("JARVIS is working…", 12f, "#8FA6BA"), 10)
+        chips("Attach file" to { chat("@file") }, "Camera" to { chat("@camera") }, "Full history" to { chat() })
+        if (!input.hasFocus()) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun missionScreen(missions: List<JSONObject>) {
