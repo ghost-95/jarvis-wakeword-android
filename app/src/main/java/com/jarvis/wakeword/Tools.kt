@@ -43,6 +43,8 @@ object Tools {
             )
         }
 
+        Sentinel.handle(context, message)?.let { return it }
+
         // 1. Calculator  2. Converter  3. EMI and GST  4. Bill split
         match("(?:calculate|what is|what's)? ?$number% of $number")?.let {
             return core(clean(it.groupValues[1].toDouble() * it.groupValues[2].toDouble() / 100))

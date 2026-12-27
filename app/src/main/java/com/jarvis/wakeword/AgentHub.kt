@@ -61,6 +61,9 @@ object Agents {
             val battery = it.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             "${battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%"
         },
+        Agent("SENTINEL", "Device security", Color.rgb(100, 220, 170),
+            "security check", "Run a security check",
+            "security score") { "${Sentinel.score(it)}/100" },
         Agent("BRIEF", "Daily briefing", Color.rgb(255, 120, 100), "brief me",
             "brief me",
             "history lines") { Brain.log.size.toString() },
