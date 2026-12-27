@@ -71,6 +71,10 @@ class WakeWordService : Service() {
         main.post { if (!destroyed && interruptible) interruptAndListen() }
     }
     private var useOnDevice = false
+    private var recognitionGeneration = 0
+    private var recognitionRetry = 0
+    private var recognitionStartPending = false
+    private var lastRecognitionError = 0
     private var noted = ""
 
     /** Restarts the wake-word listener if the microphone dropped it. */
@@ -332,6 +336,8 @@ class WakeWordService : Service() {
         talking = true
         interruptible = false
         misses = 0
+        recognitionRetry = 0
+        useOnDevice = false
         turn++
         bargeIn.stop()
 
@@ -366,13 +372,7 @@ class WakeWordService : Service() {
         detector?.stop()
         quietOthers(true)
 
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {
-        }
-
-        recognizer = null
+        destroyRecognizer()
         tts?.stop()
         Providers.stop()
 
@@ -389,13 +389,7 @@ class WakeWordService : Service() {
 
         detector?.stop()
 
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {
-        }
-
-        recognizer = null
+        destroyRecognizer()
         tts?.stop()
         Providers.stop()
 
@@ -456,21 +450,30 @@ class WakeWordService : Service() {
         }
     }
 
-    private fun listen() {
-        if (destroyed) return
-        lastPartial = ""
 
-        try {
-            recognizer?.cancel()
-            recognizer?.destroy()
-        } catch (_: Exception) {
-        }
+    private fun destroyRecognizer() {
+        recognitionGeneration++
+        recognitionStartPending = false
 
+        val old = recognizer
         recognizer = null
 
+        if (old != null) {
+            runCatching { old.cancel() }
+            runCatching { old.destroy() }
+        }
+    }
+
+
+    private fun listen() {
+        if (destroyed || !talking) return
+
+        lastPartial = ""
+        destroyRecognizer()
+
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            val message = "Speech recognition is unavailable on this phone."
-            Brain.show(message)
+            val message = "Speech recognition is unavailable. Check your phone's speech service."
+            Brain.show("JARVIS: $message")
             sendStatus(STATE_ERROR, message)
             waitForWakeWord()
             return
@@ -478,31 +481,41 @@ class WakeWordService : Service() {
 
         sendStatus(STATE_LISTENING, "Listening…")
 
-        // Fall back to the phone's offline recogniser if the usual one keeps disconnecting
-        val current = if (useOnDevice && Build.VERSION.SDK_INT >= 31 &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-        ) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        else SpeechRecognizer.createSpeechRecognizer(this)
+        val generation = recognitionGeneration
+        val current = try {
+            SpeechRecognizer.createSpeechRecognizer(this)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not create speech recognizer", e)
+            scheduleRecognitionRetry("Speech service could not start.")
+            return
+        }
+
         recognizer = current
 
         current.setRecognitionListener(
             object : RecognitionListener {
 
                 override fun onReadyForSpeech(params: Bundle?) {
+                    if (destroyed || recognizer !== current) return
+                    recognitionRetry = 0
                     sendStatus(STATE_LISTENING, "Listening…")
                 }
 
                 override fun onBeginningOfSpeech() {
+                    if (destroyed || recognizer !== current) return
                     sendStatus(STATE_LISTENING, "Hearing you…")
                 }
 
                 override fun onRmsChanged(rmsdB: Float) {
+                    if (destroyed || recognizer !== current) return
                     val level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                     sendStatus(STATE_LISTENING, lastPartial, level)
                 }
 
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val words = partialResults
+                override fun onPartialResults(results: Bundle?) {
+                    if (destroyed || recognizer !== current) return
+
+                    val words = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
                         .orEmpty()
@@ -515,13 +528,18 @@ class WakeWordService : Service() {
 
                 override fun onResults(results: Bundle?) {
                     if (destroyed || recognizer !== current) return
+
                     val words = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
+                        .orEmpty()
+                        .trim()
 
+                    recognitionRetry = 0
+                    recognitionStartPending = false
                     lastPartial = ""
 
-                    if (words.isNullOrBlank()) {
+                    if (words.isBlank()) {
                         missed()
                     } else {
                         heard(words)
@@ -534,42 +552,108 @@ class WakeWordService : Service() {
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
+
                 override fun onEndOfSpeech() {
-                    sendStatus(STATE_THINKING, "Processing your request…")
+                    if (!destroyed && recognizer === current) {
+                        sendStatus(STATE_THINKING, "Processing your request…")
+                    }
                 }
+
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             }
         )
 
-        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        val speechIntent = Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            if (Brain.prefs(this@WakeWordService).getString("lang", "") == "hindi") {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            }
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+
+            // Android may use an offline recognizer when available.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOnDevice)
+
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                1500L
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                1200L
+            )
+
+            when (Brain.prefs(this@WakeWordService).getString("lang", "")) {
+                "hindi" -> putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                "english" -> putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            }
         }
 
-        // Give the microphone and speech service a moment to be released
+        recognitionStartPending = true
+
         main.postDelayed({
-            if (!destroyed && recognizer === current) current.startListening(speechIntent)
-        }, 350)
+            if (
+                !destroyed &&
+                talking &&
+                recognizer === current &&
+                generation == recognitionGeneration
+            ) {
+                try {
+                    current.startListening(speechIntent)
+                    recognitionStartPending = false
+                } catch (e: Exception) {
+                    Log.e(TAG, "startListening failed", e)
+                    failed(SpeechRecognizer.ERROR_CLIENT)
+                }
+            }
+        }, 450)
+    }
+
+
+
+    private fun scheduleRecognitionRetry(message: String) {
+        if (destroyed || !talking) return
+
+        recognitionRetry++
+
+        if (recognitionRetry >= 5) {
+            recognitionRetry = 0
+            sendStatus(STATE_ERROR, message)
+            say(message) {
+                waitForWakeWord()
+            }
+            return
+        }
+
+        val delay = (500L * (1L shl (recognitionRetry - 1)))
+            .coerceAtMost(5000L)
+
+        sendStatus(
+            STATE_LISTENING,
+            "Reconnecting speech service…"
+        )
+
+        main.postDelayed({
+            if (!destroyed && talking) listen()
+        }, delay)
     }
 
     private fun failed(error: Int) {
+        if (destroyed || !talking) return
+
+        lastRecognitionError = error
         note("Speech recognition error $error")
-        // Offline recogniser missing this language: go back to the normal one
-        if (error == 12 || error == 13) useOnDevice = false
+
+        // ERROR_NO_MATCH and SPEECH_TIMEOUT are often ordinary silence.
         if (
             error == SpeechRecognizer.ERROR_NO_MATCH ||
             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         ) {
-            // Android may return ERROR_NO_MATCH after delivering useful partial words.
             val partial = lastPartial.trim()
             lastPartial = ""
+
             if (partial.isNotBlank()) {
                 heard(partial)
             } else {
@@ -578,56 +662,75 @@ class WakeWordService : Service() {
             return
         }
 
-        if (
-            error == 11 ||
-            error == SpeechRecognizer.ERROR_CLIENT
+        // Preserve a useful partial transcript before rebuilding the recognizer.
+        val partial = lastPartial.trim()
+        lastPartial = ""
+
+        if (partial.length >= 3 &&
+            error != SpeechRecognizer.ERROR_AUDIO &&
+            error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
         ) {
-            try {
-                recognizer?.destroy()
-            } catch (_: Exception) {
-            }
-            recognizer = null
-            if (error == 11) useOnDevice = !useOnDevice
-        }
-
-        val reason = when (error) {
-            11 -> "The speech service disconnected. Please try again."
-            SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                "I cannot reach the speech service. Check your internet."
-
-            SpeechRecognizer.ERROR_AUDIO ->
-                "There is a problem with the microphone."
-
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                "I do not have microphone permission."
-
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                "Speech recognition is busy."
-
-            else -> "Speech recognition failed with error $error."
-        }
-
-        misses++
-
-        if (error == 11 && misses >= 3) {
-            // Do not fill the chat with service errors
-            waitForWakeWord()
+            heard(partial)
             return
         }
 
-        if (misses < 3) {
-            main.postDelayed({
-                if (!destroyed && talking) listen()
-            }, if (error == 11) 1500L else 1000L)
-        } else {
-            Brain.show("JARVIS: $reason")
-            sendStatus(STATE_ERROR, reason)
-            say(reason) {
+        when (error) {
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+            11 -> {
+                // Prefer offline recognition after network/disconnection failures.
+                useOnDevice = true
+            }
+
+            SpeechRecognizer.ERROR_CLIENT,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_SERVER -> {
+                // Recreate the recognition service on the next attempt.
+            }
+
+            SpeechRecognizer.ERROR_AUDIO -> {
+                scheduleRecognitionRetry(
+                    "Microphone error. Check microphone access and try again."
+                )
+                return
+            }
+
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                sendStatus(
+                    STATE_ERROR,
+                    "Microphone permission is missing. Enable it in Android settings."
+                )
                 waitForWakeWord()
+                return
+            }
+
+            10 -> {
+                scheduleRecognitionRetry(
+                    "Speech service is busy. Reconnecting…"
+                )
+                return
+            }
+
+            else -> {
+                Log.w(TAG, "Unclassified recognition error: $error")
             }
         }
+
+        destroyRecognizer()
+
+        val message = when (error) {
+            11 -> "Speech service disconnected. Reconnecting…"
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                "Network recognition failed. Trying offline mode…"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                "Speech service is busy. Reconnecting…"
+            else -> "Reconnecting speech recognition…"
+        }
+
+        scheduleRecognitionRetry(message)
     }
+
 
     private fun missed() {
         misses++
