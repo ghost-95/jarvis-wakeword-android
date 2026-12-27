@@ -3,7 +3,7 @@ package com.jarvis.wakeword
 import android.content.Context
 import android.os.StatFs
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import android.app.AlertDialog
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
