@@ -10,25 +10,25 @@ import kotlin.math.*
 
 data class CoreAgent(
     val id: String,
-    val label: String,
-    val color: Int
+    val name: String,
+    val role: String,
+    val color: Int,
+    var status: String = "CHECKING..."
 )
 
-/**
- * HOME tab centerpiece: spinning holographic brain + 7 orbiting agent nodes.
- */
 class OrbitalBrainView(context: Context) : View(context) {
-    val agents = listOf(
-        CoreAgent("core", "JARVIS • CORE", Color.parseColor("#38E8FF")),
-        CoreAgent("friday", "FRIDAY • INTEL", Color.parseColor("#34D399")),
-        CoreAgent("oracle", "ORACLE • WORKFLOW", Color.parseColor("#2DD4BF")),
-        CoreAgent("ultron", "ULTRON • SECURITY", Color.parseColor("#F97316")),
-        CoreAgent("strange", "DR. STRANGE • DIAGNOSTICS", Color.parseColor("#A855F7")),
-        CoreAgent("herald", "HERALD • COMMS", Color.parseColor("#818CF8")),
-        CoreAgent("steve", "STEVE • BUILD", Color.parseColor("#38BDF8"))
+    val agents = mutableListOf(
+        CoreAgent("core", "JARVIS", "CORE", Color.parseColor("#38E8FF")),
+        CoreAgent("friday", "FRIDAY", "INTEL", Color.parseColor("#34D399")),
+        CoreAgent("oracle", "ORACLE", "WORKFLOW", Color.parseColor("#2DD4BF")),
+        CoreAgent("ultron", "ULTRON", "SECURITY", Color.parseColor("#F97316")),
+        CoreAgent("strange", "DR. STRANGE", "DIAGNOSTICS", Color.parseColor("#A855F7")),
+        CoreAgent("herald", "HERALD", "COMMS", Color.parseColor("#818CF8")),
+        CoreAgent("steve", "STEVE", "BUILD", Color.parseColor("#38BDF8"))
     )
 
     var onAgentTap: ((CoreAgent) -> Unit)? = null
+    var spinSpeedMultiplier: Float = 1f
     private var angle = 0f
     private var pulse = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -40,11 +40,11 @@ class OrbitalBrainView(context: Context) : View(context) {
     private val nodeCenters = mutableListOf<Pair<PointF, CoreAgent>>()
 
     private val animator = ValueAnimator.ofFloat(0f, 360f).apply {
-        duration = 18000L
+        duration = 16000L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener {
-            angle = it.animatedValue as Float
+            angle = (it.animatedValue as Float) * spinSpeedMultiplier
             pulse = sin(Math.toRadians((angle * 4f).toDouble())).toFloat()
             invalidate()
         }
@@ -68,10 +68,9 @@ class OrbitalBrainView(context: Context) : View(context) {
         val orbitR = minDim * 0.36f
         val coreR = minDim * 0.16f
 
-        // Outer HUD tick ring
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 2f
-        paint.color = Color.argb(60, 56, 232, 255)
+        paint.color = Color.argb(65, 56, 232, 255)
         canvas.drawCircle(cx, cy, orbitR * 1.18f, paint)
         canvas.drawCircle(cx, cy, orbitR, paint)
 
@@ -86,14 +85,13 @@ class OrbitalBrainView(context: Context) : View(context) {
             )
         }
 
-        // Rotating orbital ellipses around the brain core
         canvas.save()
         canvas.translate(cx, cy)
         paint.strokeWidth = 2.2f
         for (k in 0 until 3) {
             canvas.save()
             canvas.rotate(angle * (if (k % 2 == 0) 1f else -1f) + k * 60f)
-            paint.color = Color.argb(110, 56, 232, 255)
+            paint.color = Color.argb(120, 56, 232, 255)
             val rx = coreR * (1.28f + pulse * 0.05f)
             val ry = coreR * 0.58f
             canvas.drawOval(-rx, -ry, rx, ry, paint)
@@ -101,12 +99,11 @@ class OrbitalBrainView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        // Glowing central brain core
         val glow = RadialGradient(
             cx, cy, coreR * 1.35f,
             intArrayOf(
-                Color.argb(190, 56, 232, 255),
-                Color.argb(75, 14, 165, 233),
+                Color.argb(200, 56, 232, 255),
+                Color.argb(80, 14, 165, 233),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.55f, 1f),
@@ -117,8 +114,7 @@ class OrbitalBrainView(context: Context) : View(context) {
         canvas.drawCircle(cx, cy, coreR * 1.35f, paint)
         paint.shader = null
 
-        // Neural node lattice inside the core
-        paint.color = Color.argb(210, 186, 246, 255)
+        paint.color = Color.argb(215, 186, 246, 255)
         paint.strokeWidth = 1.5f
         val pts = (0 until 14).map { idx ->
             val a = Math.toRadians((idx * (360f / 14f) + angle * 0.8f).toDouble())
@@ -132,10 +128,9 @@ class OrbitalBrainView(context: Context) : View(context) {
             canvas.drawCircle(p1.x, p1.y, 3.5f, paint)
         }
 
-        // 7 orbiting agent nodes
         nodeCenters.clear()
         val nodeR = minDim * 0.068f
-        textPaint.textSize = minDim * 0.024f
+        textPaint.textSize = minDim * 0.023f
 
         agents.forEachIndexed { i, agent ->
             val deg = -90f + (i * (360f / agents.size)) + angle * 0.35f
@@ -144,8 +139,11 @@ class OrbitalBrainView(context: Context) : View(context) {
             val ny = cy + (sin(rad) * orbitR).toFloat()
             nodeCenters.add(PointF(nx, ny) to agent)
 
+            val ok = agent.status == "ONLINE"
+            val ringColor = if (ok) agent.color else Color.parseColor("#F59E0B")
+
             paint.style = Paint.Style.FILL
-            paint.color = Color.argb(38, Color.red(agent.color), Color.green(agent.color), Color.blue(agent.color))
+            paint.color = Color.argb(38, Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor))
             canvas.drawCircle(nx, ny, nodeR * 1.2f, paint)
 
             paint.color = Color.parseColor("#081421")
@@ -153,15 +151,14 @@ class OrbitalBrainView(context: Context) : View(context) {
 
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 3f
-            paint.color = agent.color
+            paint.color = ringColor
             canvas.drawCircle(nx, ny, nodeR, paint)
 
             paint.strokeWidth = 1.5f
-            paint.color = Color.argb(140, Color.red(agent.color), Color.green(agent.color), Color.blue(agent.color))
+            paint.color = Color.argb(140, Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor))
             canvas.drawCircle(nx, ny, nodeR * 0.62f, paint)
 
-            // Minimal agent label below node
-            canvas.drawText(agent.label.substringBefore(" •"), nx, ny + nodeR + textPaint.textSize * 1.15f, textPaint)
+            canvas.drawText(agent.name, nx, ny + nodeR + textPaint.textSize * 1.15f, textPaint)
         }
     }
 
@@ -179,10 +176,7 @@ class OrbitalBrainView(context: Context) : View(context) {
     }
 }
 
-/**
- * VORTEX tab centerpiece: rotating spiral particle stream.
- */
-class VortexView(context: Context) : View(context) {
+class NeuralVortexView(context: Context) : View(context) {
     private var spin = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val anim = ValueAnimator.ofFloat(0f, 360f).apply {
@@ -219,9 +213,6 @@ class VortexView(context: Context) : View(context) {
     }
 }
 
-/**
- * Minimal animated live audio spectrum line.
- */
 class SpectrumWaveView(context: Context) : View(context) {
     private var phase = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -261,9 +252,6 @@ class SpectrumWaveView(context: Context) : View(context) {
     }
 }
 
-/**
- * FINANCIAL INTEL tab radar graphic.
- */
 class IntelRadarView(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun onDraw(canvas: Canvas) {

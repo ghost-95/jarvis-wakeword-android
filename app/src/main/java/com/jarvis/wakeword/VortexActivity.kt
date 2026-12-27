@@ -37,7 +37,7 @@ private val COLORS = intArrayOf(
 )
 
 /** Central JARVIS brain core with orbital tracks, live data arcs, and orbiting agents. */
-class VortexView(context: Context) : View(context) {
+class LegacyVortexView(context: Context) : View(context) {
 
     var active = ""
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -231,7 +231,7 @@ class VortexActivity : Activity() {
 
         page.addView(HudDesign.section(this, "Neural agent network"))
 
-        core = VortexView(this)
+        core = LegacyVortexView(this)
         page.addView(core, LinearLayout.LayoutParams(-1, dp(340)))
 
         page.addView(HudDesign.section(this, "Active intelligence"))
