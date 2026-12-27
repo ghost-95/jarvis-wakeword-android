@@ -431,6 +431,7 @@ class WakeWordService : Service() {
 
     private fun listen() {
         if (destroyed) return
+        lastPartial = ""
 
         try {
             recognizer?.cancel()
@@ -486,6 +487,7 @@ class WakeWordService : Service() {
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (destroyed || recognizer !== current) return
                     val words = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
@@ -500,6 +502,7 @@ class WakeWordService : Service() {
                 }
 
                 override fun onError(error: Int) {
+                    if (destroyed || recognizer !== current) return
                     failed(error)
                 }
 
@@ -537,7 +540,14 @@ class WakeWordService : Service() {
             error == SpeechRecognizer.ERROR_NO_MATCH ||
             error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         ) {
-            missed()
+            // Android may return ERROR_NO_MATCH after delivering useful partial words.
+            val partial = lastPartial.trim()
+            lastPartial = ""
+            if (partial.isNotBlank()) {
+                heard(partial)
+            } else {
+                missed()
+            }
             return
         }
 
@@ -595,10 +605,10 @@ class WakeWordService : Service() {
     private fun missed() {
         misses++
 
-        if (misses < 4) {
+        if (misses < 7) {
             main.postDelayed({
                 if (!destroyed && talking) listen()
-            }, 300)
+            }, 700)
         } else {
             waitForWakeWord()
         }
