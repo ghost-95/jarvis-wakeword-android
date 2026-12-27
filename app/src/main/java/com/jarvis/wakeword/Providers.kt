@@ -71,7 +71,7 @@ object Providers {
 
     /** Which voice spoke last. */
     @Volatile
-    var lastVoice = ""
+    var lastVoice = "Phone voice"
         private set
 
     private fun request(
@@ -101,9 +101,7 @@ object Providers {
     // ---------- voice ----------
 
     /** Active voice is currently Android's built-in text-to-speech. */
-    @Volatile
-    var lastVoice = "Phone voice"
-        private set
+
 
     fun voiceReady(context: Context): Boolean = true
 
@@ -313,7 +311,8 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
-            "voice" -> "Phone text-to-speech is active."\n            "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
+            "voice" -> "Phone text-to-speech is active."
+            "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."
             "market" -> quote(context, if (Vault.has(context, "finnhub")) "AAPL" else "RELIANCE.BSE")
