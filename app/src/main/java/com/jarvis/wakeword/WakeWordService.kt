@@ -394,7 +394,7 @@ class WakeWordService : Service() {
         if (interruptible && Brain.prefs(this).getBoolean("talk_over", true)) bargeIn.start()
 
         if (Providers.voiceReady(this)) {
-            Providers.speak(this, text, { finishedSpeaking(id) }) { if (id == utterance) phoneVoice(text, id) }
+            Providers.speak(this, text, { finishedSpeaking(id) }) { if (id == utterance) finishedSpeaking(id) }
             return
         }
         phoneVoice(text, id)

@@ -95,15 +95,38 @@ object Providers {
 
     // ---------- voice ----------
 
-    fun voiceReady(context: Context): Boolean = Vault.has(context, "fish")
+    private const val DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"
 
-    private fun speech(context: Context, text: String): ByteArray {
+    fun voiceProvider(context: Context): String =
+        Brain.prefs(context).getString("voice_provider", "eleven") ?: "eleven"
+
+    fun voiceReady(context: Context): Boolean = when (voiceProvider(context)) {
+        "fish" -> Vault.has(context, "fish")
+        else -> Vault.has(context, "eleven")
+    }
+
+    private fun speech(context: Context, text: String): ByteArray =
+        when (voiceProvider(context)) {
+            "fish" -> fishSpeech(context, text)
+            else -> elevenSpeech(context, text)
+        }
+
+    private fun elevenSpeech(context: Context, text: String): ByteArray {
+        val voice = Vault.get(context, "eleven_voice").ifBlank { DEFAULT_VOICE }
+        return request(
+            "https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128",
+            mapOf("xi-api-key" to Vault.get(context, "eleven")),
+            JSONObject().put("text", text.take(800)).put("model_id", "eleven_flash_v2_5")
+        )
+    }
+
+    private fun fishSpeech(context: Context, text: String): ByteArray {
         val voice = Vault.get(context, "fish_voice")
         val body = JSONObject().put("text", text.take(3000)).put("format", "mp3")
         if (voice.isNotBlank()) body.put("reference_id", voice)
         return request(
             "https://api.fish.audio/v1/tts",
-            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to "s3-pro-free"),
+            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to Vault.get(context, "fish_model").ifBlank { "s3-pro-free" }),
             body
         )
     }

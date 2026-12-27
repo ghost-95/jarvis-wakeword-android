@@ -1066,7 +1066,7 @@ class ChatActivity : Activity() {
                 if (!isDestroyed) Voices.apply(this, tts)
                 if (!isDestroyed) {
                     val phone = { tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat"); Unit }
-                    if (Providers.voiceReady(this)) Providers.speak(this, answer, {}, phone) else phone()
+                    if (Providers.voiceReady(this)) Providers.speak(this, answer, {}, {})
                 }
             }
         }.start()
