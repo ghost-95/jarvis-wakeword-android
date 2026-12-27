@@ -385,7 +385,7 @@ class WakeWordService : Service() {
         if (destroyed) return
 
         afterSpeech = then
-        Voices.apply(this, tts, if (text == "Yes?") "CORE" else Brain.agent.name)
+        Voices.apply(this, tts)
         val id = "jarvis-${++utteranceCount}"
         utterance = id
 
@@ -393,7 +393,7 @@ class WakeWordService : Service() {
 
         if (interruptible && Brain.prefs(this).getBoolean("talk_over", true)) bargeIn.start()
 
-        if (Providers.voiceReady(this) && text != "Yes?") {
+        if (Providers.voiceReady(this)) {
             Providers.speak(this, text, { finishedSpeaking(id) }) { if (id == utterance) phoneVoice(text, id) }
             return
         }

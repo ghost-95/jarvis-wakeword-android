@@ -123,14 +123,15 @@ object BootExperience {
 
         Handler(Looper.getMainLooper()).postDelayed({
             if (dialog.isShowing) {
-                runCatching {
-                    tts?.speak(
-                        greeting(),
-                        TextToSpeech.QUEUE_ADD,
-                        null,
-                        "jarvis_boot_greeting"
-                    )
+                val words = greeting()
+                val phone = {
+                    runCatching {
+                        Voices.apply(context, tts)
+                        tts?.speak(words, TextToSpeech.QUEUE_ADD, null, "jarvis_boot_greeting")
+                    }
+                    Unit
                 }
+                if (Providers.voiceReady(context)) Providers.speak(context, words, {}, phone) else phone()
             }
         }, 1600L)
     }

@@ -495,84 +495,6 @@ class ChatActivity : Activity() {
             .show()
     }
 
-    private fun showVoices() {
-        val voices = Voices.list(tts)
-        val who = listOf(Voices.MAIN) + Agents.all.map { it.name }
-        val choices = listOf("Automatic") + voices.map { Voices.label(it) }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
-        }
-        fun spinner(items: List<String>) = android.widget.Spinner(this).also {
-            it.adapter = android.widget.ArrayAdapter(
-                this, android.R.layout.simple_spinner_dropdown_item, items
-            )
-            box.addView(it, spaced(-1))
-        }
-        fun slider(title: String): android.widget.SeekBar {
-            box.addView(TextView(this).apply { text = title })
-            return android.widget.SeekBar(this).also {
-                it.max = 100
-                box.addView(it, spaced(-1))
-            }
-        }
-        val agent = spinner(who)
-        val voice = spinner(choices)
-        val pitch = slider("Pitch (lower sounds deeper)")
-        val speed = slider("Speed")
-        fun selected() = who[agent.selectedItemPosition]
-        fun value(bar: android.widget.SeekBar) = 0.5f + bar.progress / 100f
-        fun show(name: String) {
-            val saved = Brain.prefs(this).getString("voice_$name", null)
-            voice.setSelection(voices.indexOfFirst { it.name == saved } + 1)
-            pitch.progress = ((Voices.pitch(this, name) - 0.5f) * 100).toInt()
-            speed.progress = ((Voices.speed(this, name) - 0.5f) * 100).toInt()
-        }
-        fun save() {
-            val name = selected()
-            val edit = Brain.prefs(this).edit()
-                .putFloat("pitch_$name", value(pitch))
-                .putFloat("speed_$name", value(speed))
-            val index = voice.selectedItemPosition - 1
-            if (index >= 0) edit.putString("voice_$name", voices[index].name)
-            else edit.remove("voice_$name")
-            edit.apply()
-        }
-        agent.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long
-            ) = show(who[position])
-
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-        }
-        box.addView(TextView(this).apply {
-            text = "${voices.size} English and Hindi voices installed"
-        })
-        box.addView(Button(this).apply {
-            text = "Get more voices"
-            setOnClickListener {
-                runCatching { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-            }
-        })
-        box.addView(Button(this).apply {
-            text = "Save and test"
-            setOnClickListener {
-                save()
-                val name = selected()
-                Voices.apply(this@ChatActivity, tts, if (name == Voices.MAIN) "CORE" else name)
-                tts?.speak(
-                    "At your service, Sir. All systems are ready.",
-                    TextToSpeech.QUEUE_FLUSH, null, "test"
-                )
-            }
-        })
-        AlertDialog.Builder(this)
-            .setTitle("Voices")
-            .setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("Done", null)
-            .show()
-    }
-
     private fun showMenu() {
         val popup = android.widget.PopupWindow(this)
         val panel = LinearLayout(this).apply {
@@ -659,7 +581,7 @@ class ChatActivity : Activity() {
         item("▣", "Phone tools", "Available Android actions") { showAgents("DEVICE") }
         item("⬡", "Agents", "Abilities and system check") { showAgents() }
         section("Personalization")
-        item("♪", "Voices", "Main voice and a voice per agent") { showVoices() }
+        item("♪", "Voice", "Fish Audio key and voice") { startActivity(Intent(this, KeysActivity::class.java)) }
         item("◉", "Voice lock", "Answer only to my voice") { showVoiceLock() }
         item("⬢", "Knowledge graph", "Companies, people and filings") {
             startActivity(Intent(this, GraphActivity::class.java))
@@ -1141,7 +1063,7 @@ class ChatActivity : Activity() {
             val answer = Brain.reply(applicationContext, message, file)
             runOnUiThread {
                 reactor.setMode(WakeWordService.STATE_STANDBY)
-                if (!isDestroyed) Voices.apply(this, tts, Brain.agent.name)
+                if (!isDestroyed) Voices.apply(this, tts)
                 if (!isDestroyed) {
                     val phone = { tts?.speak(answer, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "chat"); Unit }
                     if (Providers.voiceReady(this)) Providers.speak(this, answer, {}, phone) else phone()

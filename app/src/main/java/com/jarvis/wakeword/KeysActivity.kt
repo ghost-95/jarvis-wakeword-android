@@ -54,48 +54,12 @@ class KeysActivity : Activity() {
             ))
         }
 
-        section("Voice: ElevenLabs", "elevenlabs.io → API keys. Voice ID is optional.", "voice",
-            "eleven" to "API key", "eleven_voice" to "Voice ID")
-
         section("Voice: Fish Audio",
-            "fish.audio → Developers → API keys. Copy a voice Model ID from the voice library. Default model: s3-pro-free.",
+            "fish.audio → Developers → API keys. Paste the voice Model ID you like from the voice library.",
             "voice",
             "fish" to "Fish Audio API key",
-            "fish_voice" to "Voice Model ID (optional)",
-            "fish_model" to "Model (blank = s3-pro-free)")
+            "fish_voice" to "Voice Model ID")
 
-        HudDesign.action(
-            this,
-            "VOICE PROVIDER: " + when (Providers.voiceProvider(this)) {
-                "fish" -> "FISH AUDIO"
-                "android" -> "ANDROID TTS"
-                else -> "ELEVENLABS"
-            },
-            HudDesign.CYAN
-        ) {
-            val choices = arrayOf("ElevenLabs", "Fish Audio", "Android TTS")
-            val current = when (Providers.voiceProvider(this)) {
-                "fish" -> 1
-                "android" -> 2
-                else -> 0
-            }
-            AlertDialog.Builder(this)
-                .setTitle("Choose JARVIS voice provider")
-                .setSingleChoiceItems(choices, current) { dialog, which ->
-                    val provider = when (which) {
-                        1 -> "fish"
-                        2 -> "android"
-                        else -> "eleven"
-                    }
-                    Brain.prefs(this).edit()
-                        .putString("voice_provider", provider)
-                        .apply()
-                    dialog.dismiss()
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
         section("Brain and coding: OpenRouter", "openrouter.ai → Keys. Free models may keep your prompts; do not send private data.",
             "brain", "openrouter" to "API key", "openrouter_model" to "Model (blank = openrouter/free)")
 

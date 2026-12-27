@@ -12,3 +12,4 @@ wakeword-classes.jar
 *.keystore
 .venv/
 __pycache__/
+jarvis_*_backup_*/
