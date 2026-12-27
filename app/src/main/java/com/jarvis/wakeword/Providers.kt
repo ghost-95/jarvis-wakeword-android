@@ -9,7 +9,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import android.widget.Toast
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -98,25 +99,30 @@ object Providers {
 
     private const val DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"
 
-    fun voiceProvider(context: Context): String = "fish"
+    /** "auto", "fish", "eleven" or "phone". */
+    fun voiceChoice(context: Context): String = Brain.prefs(context).getString("voice_choice", "auto") ?: "auto"
 
-    fun voiceReady(context: Context): Boolean = when (voiceProvider(context)) {
-        "fish" -> Vault.has(context, "fish")
-        else -> Vault.has(context, "eleven")
+    /** The online voices to try, best first. The phone's own voice always comes after them. */
+    private fun onlineVoices(context: Context): List<String> {
+        val choice = voiceChoice(context)
+        if (choice == "phone") return emptyList()
+        val order = if (choice == "eleven") listOf("eleven", "fish") else listOf("fish", "eleven")
+        return order.filter { Vault.has(context, it) }
     }
 
-    private fun speech(context: Context, text: String): ByteArray =
-        when (voiceProvider(context)) {
-            "fish" -> fishSpeech(context, text)
-            else -> elevenSpeech(context, text)
-        }
+    /** There is always a voice, because the phone can speak without any key. */
+    fun voiceReady(context: Context): Boolean = true
+
+    private fun speech(context: Context, provider: String, text: String): ByteArray =
+        if (provider == "fish") fishSpeech(context, text) else elevenSpeech(context, text)
 
     private fun elevenSpeech(context: Context, text: String): ByteArray {
         val voice = Vault.get(context, "eleven_voice").ifBlank { DEFAULT_VOICE }
         return request(
             "https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128",
             mapOf("xi-api-key" to Vault.get(context, "eleven")),
-            JSONObject().put("text", text.take(800)).put("model_id", "eleven_flash_v2_5")
+            JSONObject().put("text", text.take(800)).put("model_id", "eleven_flash_v2_5"),
+            12000
         )
     }
 
@@ -136,56 +142,120 @@ object Providers {
     }
 
     /** Short lines such as "Yes?" are kept, so they play at once the next time. */
-    private fun audio(context: Context, text: String): File {
+    private fun audio(context: Context, provider: String, text: String): File {
         val short = text.length <= 40
-        val name = if (short) "voice-${(Vault.get(context, "fish_voice") + "|" + text).hashCode()}.mp3" else "voice.mp3"
+        val voice = Vault.get(context, "${provider}_voice")
+        val name = if (short) "voice-${("$provider|$voice|$text").hashCode()}.mp3" else "voice.mp3"
         val file = File(context.cacheDir, name)
-        if (!short || file.length() == 0L) file.writeBytes(speech(context, text))
+        if (!short || file.length() == 0L) file.writeBytes(speech(context, provider, text))
         return file
     }
 
-    /** [done] runs when speaking ends; [failed] lets the phone's own voice take over. */
+    /** Speaks with an online voice, or the phone's voice if none works. [failed] means nothing could speak. */
     fun speak(context: Context, text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val mine = ++round
         speaking = true
         val app = context.applicationContext
         Thread {
-            val audio = runCatching { audio(app, text) }
+            var file: File? = null
+            var problem = ""
+            for (provider in onlineVoices(app)) {
+                runCatching { audio(app, provider, text) }
+                    .onSuccess { file = it }
+                    .onFailure { problem = (if (provider == "fish") "Fish: " else "ElevenLabs: ") + it.message.orEmpty() }
+                if (file != null) break
+            }
             main.post {
                 if (mine != round) return@post
-                runCatching {
-                    val file = audio.getOrThrow()
-                    val volume = Brain.speechVolume(app)
-                    player = MediaPlayer().apply {
-                        setAudioAttributes(
-                            android.media.AudioAttributes.Builder()
-                                // The media volume buttons control this
-                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
-                        setDataSource(file.path)
-                        setVolume(volume, volume)
-                        setOnCompletionListener { stop(); done() }
-                        setOnErrorListener { _, _, _ -> stop(); failed(); true }
-                        prepare()
-                        start()
-                    }
-                    voiceError = ""
-                }.onFailure {
-                    voiceError = it.message.orEmpty()
-                    Toast.makeText(app, "Fish voice failed: ${voiceError.take(120)}", Toast.LENGTH_LONG).show()
-                    stop()
-                    failed()
-                }
+                voiceError = problem
+                val ready = file
+                if (ready == null) phoneSpeak(app, text, mine, done, failed)
+                else runCatching { play(app, ready, text, mine, done, failed) }
+                    .onFailure { phoneSpeak(app, text, mine, done, failed) }
             }
         }.start()
+    }
+
+    private fun play(app: Context, file: File, text: String, mine: Int, done: () -> Unit, failed: () -> Unit) {
+        val volume = Brain.speechVolume(app)
+        player = MediaPlayer().apply {
+            // The media volume buttons control this
+            setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            setDataSource(file.path)
+            setVolume(volume, volume)
+            setOnCompletionListener { if (mine == round) { stop(); done() } }
+            setOnErrorListener { _, _, _ -> if (mine == round) phoneSpeak(app, text, mine, done, failed); true }
+            prepare()
+            start()
+        }
+    }
+
+    private var phone: TextToSpeech? = null
+    private var phoneReady = false
+    private var waiting: (() -> Unit)? = null
+    private var phoneEnd: Pair<String, () -> Unit>? = null
+
+    private fun finishPhone(id: String?, ok: Boolean, failed: () -> Unit) {
+        main.post {
+            val end = phoneEnd ?: return@post
+            if (end.first != id) return@post
+            phoneEnd = null
+            speaking = false
+            if (ok) end.second() else failed()
+        }
+    }
+
+    private fun phoneSpeak(app: Context, text: String, mine: Int, done: () -> Unit, failed: () -> Unit) {
+        runCatching { player?.release() }
+        player = null
+        val say: () -> Unit = say@{
+            val engine = phone
+            if (mine != round || engine == null) return@say
+            Voices.apply(app, engine)
+            val id = "speech-$mine"
+            phoneEnd = id to done
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) = finishPhone(utteranceId, true, failed)
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) = finishPhone(utteranceId, false, failed)
+            })
+            if (engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, Brain.speechParams(app), id) != TextToSpeech.SUCCESS) {
+                speaking = false
+                failed()
+            }
+        }
+        if (phoneReady) return say()
+        // The phone's voice engine takes a moment to start the first time
+        waiting = say
+        if (phone == null) phone = TextToSpeech(app) { status ->
+            main.post {
+                if (status == TextToSpeech.SUCCESS) {
+                    phoneReady = true
+                    waiting?.invoke()
+                } else {
+                    phone = null
+                    speaking = false
+                    voiceError = "The phone has no voice engine."
+                    failed()
+                }
+                waiting = null
+            }
+        }
     }
 
     fun stop() {
         round++
         speaking = false
+        waiting = null
+        phoneEnd = null
+        runCatching { phone?.stop() }
         runCatching { player?.release() }
         player = null
     }
@@ -296,9 +366,10 @@ object Providers {
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
             "voice" -> {
-                val size = audio(context, "Online, sir.").length() / 1000
+                val provider = onlineVoices(context).firstOrNull()
                 speak(context, "Online, sir.", {}, {})
-                "PASS: received $size KB of audio."
+                if (provider == null) "Using the phone's voice."
+                else "PASS: ${provider} sent ${audio(context, provider, "Online, sir.").length() / 1000} KB of audio."
             }
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)

@@ -22,6 +22,11 @@ import android.util.Log
 class WakeWordService : Service() {
 
     companion object {
+        /** True while a voice conversation is running. */
+        @Volatile
+        var conversing = false
+            private set
+
         const val ACTION_TALK = "com.jarvis.TALK"
         const val ACTION_INTERRUPT = "com.jarvis.INTERRUPT"
         const val ACTION_STOP = "com.jarvis.STOP"
@@ -51,6 +56,10 @@ class WakeWordService : Service() {
     private var afterSpeech: (() -> Unit)? = null
 
     private var talking = false
+        set(value) {
+            field = value
+            conversing = value
+        }
     private var destroyed = false
     private var misses = 0
     private var interruptible = false
@@ -706,6 +715,7 @@ class WakeWordService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        talking = false
         turn++
         quietOthers(false)
 

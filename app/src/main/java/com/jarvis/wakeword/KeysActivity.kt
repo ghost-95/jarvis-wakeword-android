@@ -54,6 +54,14 @@ class KeysActivity : Activity() {
             ))
         }
 
+        val voices = listOf("auto" to "AUTO", "fish" to "FISH AUDIO", "eleven" to "ELEVENLABS", "phone" to "PHONE")
+        val current = voices.indexOfFirst { it.first == Providers.voiceChoice(this) }.coerceAtLeast(0)
+        HudDesign.action(this, "VOICE: ${voices[current].second}  (tap to change)") {
+            Brain.prefs(this).edit().putString("voice_choice", voices[(current + 1) % voices.size].first).apply()
+            Providers.stop()
+            recreate()
+        }
+
         section("Voice: ElevenLabs", "elevenlabs.io → API keys. Voice ID is optional.", "voice",
             "eleven" to "API key", "eleven_voice" to "Voice ID")
 

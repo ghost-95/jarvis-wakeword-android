@@ -145,7 +145,6 @@ class HudActivity : Activity() {
 
     override fun onDestroy() {
         Providers.stop()
-        phone?.shutdown()
         super.onDestroy()
     }
 
@@ -170,6 +169,8 @@ class HudActivity : Activity() {
     private fun command(words: String, work: () -> String = { Brain.reply(applicationContext, words) }) {
         if (busy) return
         busy = true
+        if (WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
+        Providers.stop()
         val from = tab
         answers[from] = "Working…"
         render()
@@ -664,31 +665,11 @@ class HudActivity : Activity() {
 
     // ---------- startup ----------
 
-    private var phone: android.speech.tts.TextToSpeech? = null
-
     private fun speak(words: String, done: () -> Unit = {}) {
         // While a voice conversation is running, the voice service does the talking
-        if (voiceState == WakeWordService.STATE_LISTENING || voiceState == WakeWordService.STATE_SPEAKING ||
-            Brain.prefs(this).getBoolean("quiet", false)) return done()
+        if (WakeWordService.conversing) return done()
         val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(900)
-        if (!Providers.voiceReady(this)) return phoneSpeak(clean, done)
-        Providers.speak(this, clean, { done() }) {
-            if (!isDestroyed) phoneSpeak(clean, done)
-        }
-    }
-
-    /** The phone's own voice, only used when Fish Audio cannot speak. */
-    private fun phoneSpeak(words: String, done: () -> Unit) {
-        phone?.shutdown()
-        var engine: android.speech.tts.TextToSpeech? = null
-        engine = android.speech.tts.TextToSpeech(this) { status ->
-            if (status == android.speech.tts.TextToSpeech.SUCCESS) {
-                engine?.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "home")
-            }
-            // Listening starts after roughly the time the sentence takes
-            main.postDelayed({ if (!isDestroyed) done() }, minOf(words.length * 70L, 20_000L))
-        }
-        phone = engine
+        Providers.speak(this, clean, { done() }, { done() })
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
@@ -715,61 +696,21 @@ class HudActivity : Activity() {
         }
     }
 
+    /** Checks the system in the background, then greets you. No opening screen. */
     private fun boot() {
         checking = true
-        val cover = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(argb("#060C16"))
-            isClickable = true
-            fitsSystemWindows = true
-            setPadding(u(24), u(90), u(24), u(24))
-        }
-        val core = SpinView(this)
-        val status = text("Starting up", 22f, HudDesign.WHITE, true).apply { gravity = Gravity.CENTER }
-        val log = text("", 14f, "#9DB2C4").apply { gravity = Gravity.CENTER }
-        cover.addView(core, LinearLayout.LayoutParams(u(300), u(300)))
-        cover.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(34) })
-        cover.addView(log, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(16) })
-        root.addView(cover, FrameLayout.LayoutParams(-1, -1))
-
         Thread {
             val result = Startup.run(applicationContext)
             val words = Startup.greeting(applicationContext, result)
             main.post {
+                checking = false
                 if (isDestroyed) return@post
-                val colors = IntArray(result.agents.size) { argb("#252B38") }
-                val lines = ArrayList<String>()
-                fun step(i: Int) {
-                    if (isDestroyed) return
-                    if (i < result.agents.size) {
-                        val check = result.agents[i]
-                        colors[i] = argb(when (check.level) {
-                            Startup.OK -> HudDesign.GREEN
-                            Startup.LIMITED -> HudDesign.AMBER
-                            else -> HudDesign.RED
-                        })
-                        core.segments = colors.copyOf()
-                        status.text = "Checking ${check.name.lowercase()}"
-                        lines.add("${check.name}  •  ${check.note}")
-                        log.text = lines.takeLast(5).joinToString("\n")
-                        main.postDelayed({ step(i + 1) }, 110)
-                        return
-                    }
-                    report = result
-                    greeting = words
-                    bootedAt = SystemClock.elapsedRealtime()
-                    checking = false
-                    core.fast = false
-                    status.text = if (result.problems.isEmpty()) "Everything is working" else "${result.problems.size} to look at"
-                    log.text = words
-                    render()
-                    speak(words) { standby() }
-                    fun close() { if (cover.parent != null) { root.removeView(cover); askPermissions() } }
-                    cover.setOnClickListener { close() }
-                    main.postDelayed({ close() }, 4500)
-                }
-                step(0)
+                report = result
+                greeting = words
+                bootedAt = SystemClock.elapsedRealtime()
+                render()
+                speak(words) { standby() }
+                askPermissions()
             }
         }.start()
     }
