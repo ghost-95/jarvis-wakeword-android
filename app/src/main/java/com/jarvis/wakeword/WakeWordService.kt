@@ -76,7 +76,20 @@ class WakeWordService : Service() {
                 } else if (current.silenced()) note("Another app is using the microphone")
                 else if (noted.startsWith("Another app")) note("Microphone is back")
             }
+            unstick()
             main.postDelayed(this, 5000)
+        }
+    }
+
+    private var silentChecks = 0
+
+    /** If another screen cut off the voice, carry on instead of waiting for ever. */
+    private fun unstick() {
+        val quiet = talking && afterSpeech != null && !Providers.speaking && tts?.isSpeaking != true
+        silentChecks = if (quiet) silentChecks + 1 else 0
+        if (silentChecks >= 2) {
+            silentChecks = 0
+            finishedSpeaking(utterance)
         }
     }
 
@@ -93,7 +106,7 @@ class WakeWordService : Service() {
                 1, Notification.Builder(this, CHANNEL_ID).setContentTitle("J.A.R.V.I.S").setContentText(line)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now).setOngoing(true)
                     .setContentIntent(PendingIntent.getActivity(
-                        this, 0, Intent(this, ChatActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+                        this, 0, Intent(this, HudActivity::class.java), PendingIntent.FLAG_IMMUTABLE
                     ))
                     .addAction(control("Talk / Interrupt", ACTION_TALK, 1))
                     .addAction(control("Quiet", ACTION_STANDBY, 2))
@@ -161,7 +174,7 @@ class WakeWordService : Service() {
             val open = PendingIntent.getActivity(
                 this,
                 0,
-                Intent(this, ChatActivity::class.java),
+                Intent(this, HudActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
@@ -394,7 +407,12 @@ class WakeWordService : Service() {
         if (interruptible && Brain.prefs(this).getBoolean("talk_over", true)) bargeIn.start()
 
         if (Providers.voiceReady(this)) {
-            Providers.speak(this, text, { finishedSpeaking(id) }) { if (id == utterance) finishedSpeaking(id) }
+            Providers.speak(this, text, { finishedSpeaking(id) }) {
+                if (id == utterance && !destroyed) {
+                    note("Fish voice failed: ${Providers.voiceError.take(80)}")
+                    phoneVoice(text, id)
+                }
+            }
             return
         }
         phoneVoice(text, id)

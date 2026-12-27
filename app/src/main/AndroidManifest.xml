@@ -46,17 +46,6 @@
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
         <activity
-            android:name=".JarvisActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
             android:name=".ChatActivity"
             android:exported="true"
             android:launchMode="singleTop"
@@ -118,13 +107,14 @@
 
         <activity
             android:name=".HudActivity"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".VortexActivity"
-            android:exported="false" />
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".FinanceActivity"
@@ -175,7 +165,6 @@
             </intent-filter>
         </receiver>
     
-        <activity android:name=".JarvisHudRedesignActivity" android:exported="true" />
     </application>
 
 </manifest>

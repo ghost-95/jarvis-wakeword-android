@@ -211,11 +211,7 @@ class ChatActivity : Activity() {
         updateLayout()
         renderTabs()
         chat.removeAllViews()
-        HudBackground.accent = HomePanel.accent(this)
         if (::chatRoot.isInitialized) chatRoot.background?.invalidateSelf()
-        if (space == "HOME") {
-            chat.addView(HomePanel.build(this) { send(it, null) }, LinearLayout.LayoutParams(-1, -2))
-        }
         if (Brain.log.isEmpty()) {
             chat.addView(TextView(this).apply {
                 text = "Your personal assistant, ready when you are.\n\nAsk anything or start a voice conversation."
@@ -590,7 +586,7 @@ class ChatActivity : Activity() {
             startActivity(Intent(this, HudActivity::class.java))
         }
         item("✺", "The Vortex", "Autopilot command centre") {
-            startActivity(Intent(this, VortexActivity::class.java))
+            startActivity(Intent(this, HudActivity::class.java).putExtra("screen", "VORTEX"))
         }
         item("◈", "Financial Intelligence", "SEC filings, insiders & graph") {
             startActivity(Intent(this, FinanceActivity::class.java))
@@ -676,7 +672,7 @@ class ChatActivity : Activity() {
             takePhoto()
         } else if (action == "@file") pickFile()
         else if (action == "@settings") window.decorView.post { showSettings() }
-        else if (action == "@vortex") startActivity(Intent(this, VortexActivity::class.java))
+        else if (action == "@vortex") startActivity(Intent(this, HudActivity::class.java).putExtra("screen", "VORTEX"))
         else if (action == "@hud") startActivity(Intent(this, HudActivity::class.java))
         else if (action == "@missions") startActivity(Intent(this, MissionsActivity::class.java))
         else if (action == "@model") {

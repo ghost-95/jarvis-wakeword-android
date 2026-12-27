@@ -71,11 +71,12 @@ object Providers {
         private set
 
     private fun request(
-        address: String, headers: Map<String, String>, body: JSONObject? = null
+        address: String, headers: Map<String, String>, body: JSONObject? = null,
+        wait: Int = 90000
     ): ByteArray {
         val connection = URL(address).openConnection() as HttpURLConnection
-        connection.connectTimeout = 20000
-        connection.readTimeout = 90000
+        connection.connectTimeout = minOf(wait, 20000)
+        connection.readTimeout = wait
         headers.forEach { connection.setRequestProperty(it.key, it.value) }
         if (body != null) {
             connection.doOutput = true
@@ -125,8 +126,12 @@ object Providers {
         if (voice.isNotBlank()) body.put("reference_id", voice)
         return request(
             "https://api.fish.audio/v1/tts",
-            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to Vault.get(context, "fish_model").ifBlank { "s3-pro-free" }),
-            body
+            // The old free model name is now billed, so it is swapped for the current free one
+            mapOf("Authorization" to "Bearer ${Vault.get(context, "fish")}", "model" to Vault.get(context, "fish_model")
+                .let { if (it.isBlank() || it == "s2.1-pro-free") "s3-pro-free" else it }),
+            body,
+            // Silence is worse than the phone's own voice, so do not wait long
+            12000
         )
     }
 
@@ -155,7 +160,8 @@ object Providers {
                     player = MediaPlayer().apply {
                         setAudioAttributes(
                             android.media.AudioAttributes.Builder()
-                                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                                // The media volume buttons control this
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build()
                         )

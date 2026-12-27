@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -36,18 +37,35 @@ import org.json.JSONObject
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Eleven screens in one: every number shown is read from the app itself. */
+/** The one JARVIS interface. Chat is opened from here when you want to type at length. */
 class HudActivity : Activity() {
 
     companion object {
         var visible = false
         private val TABS = listOf("HOME", "VORTEX", "VOICE", "MISSIONS", "FINANCE", "GRAPH",
-            "MEMORY", "SEARCH", "SECURITY", "SETTINGS", "CODE LAB", "SKILLS")
+            "MEMORY", "SEARCH", "SECURITY", "SETTINGS", "CODE LAB", "SKILLS", "SPORTS", "MUSIC", "OTT")
         private val NAMES = mapOf("VOICE" to "VOICE MODE", "MISSIONS" to "MISSION HUB", "FINANCE" to "FINANCIAL INTEL",
             "GRAPH" to "KNOWLEDGE GRAPH", "SECURITY" to "SECURITY GATE")
         private val quotes = LinkedHashMap<String, String>()
         private var quotesAt = 0L
+        private var report: Startup.Report? = null
+        private var greeting = ""
+        private var bootedAt = 0L
+        private var sport = "Cricket"
+        private var series = false
+        private var genre = ""
+        private val matches = HashMap<String, kotlin.Pair<Long, List<Feeds.Match>>>()
+        private val shows = HashMap<String, kotlin.Pair<Long, List<Feeds.Show>>>()
     }
+
+    private lateinit var root: FrameLayout
+    private var checking = false
+    private var loading = ""
+    private var feedError = ""
+    private var feedFailed = ""
+
+    private fun chat(action: String? = null) =
+        startActivity(Intent(this, ChatActivity::class.java).apply { if (action != null) putExtra("action", action) })
 
     private var tab = "HOME"
     private val main = Handler(Looper.getMainLooper())
@@ -104,6 +122,8 @@ class HudActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(voice, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(voice, filter)
         main.post(refresh)
+        // A fresh system check and greeting on opening, and again after ten minutes away
+        if (!checking && (report == null || SystemClock.elapsedRealtime() - bootedAt > 600_000)) boot()
     }
 
     override fun onPause() {
@@ -111,6 +131,17 @@ class HudActivity : Activity() {
         main.removeCallbacks(refresh)
         runCatching { unregisterReceiver(voice) }
         super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("screen")?.let { open(it) }
+    }
+
+    override fun onDestroy() {
+        Providers.stop()
+        phone?.shutdown()
+        super.onDestroy()
     }
 
     private fun open(name: String) {
@@ -144,6 +175,7 @@ class HudActivity : Activity() {
                 answers[from] = answer
                 if (!isDestroyed) {
                     render()
+                    speak(answer)
                     if (tab == from) scroll.post { answerView?.let { scroll.smoothScrollTo(0, it.top) } }
                 }
             }
@@ -156,6 +188,7 @@ class HudActivity : Activity() {
         input.setText("")
         when (tab) {
             "MISSIONS" -> { Missions.create(this, words); render() }
+            "MUSIC" -> command(if (words.startsWith("play ", true)) words else "play $words")
             "SEARCH" -> command(if (words.startsWith("search ", true)) words else "search $words")
             "CODE LAB" -> command(words) {
                 Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\n$words")
@@ -348,7 +381,7 @@ class HudActivity : Activity() {
                 setOnClickListener { submit() }
             }, LinearLayout.LayoutParams(u(43), u(43)).apply { marginStart = u(5) })
         }
-        setContentView(LinearLayout(this).apply {
+        val screenView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
@@ -358,7 +391,9 @@ class HudActivity : Activity() {
             addView(tabScroll)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(8)) })
-        })
+        }
+        root = FrameLayout(this).apply { addView(screenView) }
+        setContentView(root)
         render()
     }
 
@@ -368,7 +403,7 @@ class HudActivity : Activity() {
         popup.menu.add("TEXT CHAT")
         popup.setOnMenuItemClickListener { item ->
             val name = item.title.toString()
-            if (name == "TEXT CHAT") finish() else open(TABS.firstOrNull { (NAMES[it] ?: it) == name } ?: "HOME")
+            if (name == "TEXT CHAT") chat() else open(TABS.firstOrNull { (NAMES[it] ?: it) == name } ?: "HOME")
             true
         }
         popup.show()
@@ -440,6 +475,9 @@ class HudActivity : Activity() {
             "SETTINGS" -> "Configure system or ask diagnostics…"
             "SECURITY" -> "Review security policy or audit log…"
             "CODE LAB" -> "Refine code or add a function…"
+            "SPORTS" -> "Ask about a team or match…"
+            "MUSIC" -> "Type a song or artist to play…"
+            "OTT" -> "Ask what to watch…"
             "VOICE" -> "Speak now… J.A.R.V.I.S. is listening"
             else -> "Ask J.A.R.V.I.S.… (or say \"Hey JARVIS\")"
         }
@@ -447,6 +485,9 @@ class HudActivity : Activity() {
         drawTabs(missions)
         when (tab) {
             "HOME" -> home(missions)
+            "SPORTS" -> sportsScreen()
+            "MUSIC" -> musicScreen()
+            "OTT" -> ottScreen()
             "VORTEX" -> vortexScreen(missions)
             "VOICE" -> voiceScreen()
             "MISSIONS" -> missionScreen(missions)
@@ -571,9 +612,18 @@ class HudActivity : Activity() {
         }
         val battery = Autopilot.battery(this)
         val greet = column(
-            text(if (Autopilot.on(this)) "Hello Sir, autonomous systems operational." else "Hello Sir, systems ready.", 18.5f, HudDesign.WHITE, true),
-            text(if (running.isEmpty()) "Awaiting directive or running background tasks." else "Working on your missions.", 13.5f, "#9DB2C4")
-                .apply { setPadding(0, u(6), 0, u(13)) },
+            text(greeting.ifEmpty { "Checking your systems…" }, 16f, HudDesign.WHITE, true),
+            text(report?.let { r -> if (r.problems.isEmpty()) "All agents checked: everything is working."
+                    else "${r.problems.size} to look at. Tap to see." } ?: "System check running.", 13f,
+                if (report?.problems?.isEmpty() == false) HudDesign.AMBER else "#9DB2C4")
+                .apply {
+                    setPadding(0, u(8), 0, u(13))
+                    setOnClickListener {
+                        show("System check", report?.let { r ->
+                            (r.system + r.agents).joinToString("\n") { "${it.name}: ${it.note}" }
+                        }.orEmpty())
+                    }
+                },
             row(
                 tile("target", "%02d".format(running.size), "ACTIVE MISSIONS", "#55DDFF", "#10283A", "#2E6A88", progress) { open("MISSIONS") },
                 tile("clock", "${reminders()}", "REMINDERS", HudDesign.WHITE, "#14212F", "#33485B", null) { command("show my reminders") },
@@ -592,7 +642,258 @@ class HudActivity : Activity() {
         add(row(pill("Vortex Center", "swirl", "#6FD6FF") { open("VORTEX") },
             pill("Filings", "doc", HudDesign.AMBER) { open("FINANCE") },
             pill("Memory Bank", "brain", "#9FB0FF") { open("MEMORY") }), 9, 14)
-        chips("All skills" to { open("SKILLS") }, "Find improvements" to { command("find improvements") })
+        val events = Startup.today(this)
+        add(card("Today", events.joinToString("\n").ifEmpty { "Nothing else scheduled today." }, "calendar"), 10)
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val idea: kotlin.Pair<String, () -> Unit> = when {
+            !Autopilot.on(this) -> "I can work in the background and suggest improvements." to
+                { Autopilot.set(this, true); render() }
+            hour in 5..11 -> "Shall I give you the morning briefing?" to { command("brief me") }
+            hour >= 18 -> "Shall I review what got done today?" to { command("review my day") }
+            else -> "Want a look at what is worth watching tonight?" to { open("OTT") }
+        }
+        add(card("Idea for you", idea.first + "\nTap to say yes.", "spark", HudDesign.PURPLE, click = idea.second), 9)
+        add(row(pill("Sports", "trend", "#4FE3A8") { open("SPORTS") },
+            pill("Music", "speaker", "#B58AFF") { open("MUSIC") },
+            pill("OTT", "spark", HudDesign.AMBER) { open("OTT") }), 10, 14)
+        chips("Check again" to { boot() }, "All skills" to { open("SKILLS") },
+            "Find improvements" to { command("find improvements") }, "Text chat" to { chat() })
+    }
+
+    // ---------- startup ----------
+
+    private var phone: android.speech.tts.TextToSpeech? = null
+
+    private fun speak(words: String, done: () -> Unit = {}) {
+        // While a voice conversation is running, the voice service does the talking
+        if (voiceState == WakeWordService.STATE_LISTENING || voiceState == WakeWordService.STATE_SPEAKING ||
+            Brain.prefs(this).getBoolean("quiet", false)) return done()
+        val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(900)
+        if (!Providers.voiceReady(this)) return phoneSpeak(clean, done)
+        Providers.speak(this, clean, { done() }) {
+            if (!isDestroyed) phoneSpeak(clean, done)
+        }
+    }
+
+    /** The phone's own voice, only used when Fish Audio cannot speak. */
+    private fun phoneSpeak(words: String, done: () -> Unit) {
+        phone?.shutdown()
+        var engine: android.speech.tts.TextToSpeech? = null
+        engine = android.speech.tts.TextToSpeech(this) { status ->
+            if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                engine?.speak(words, android.speech.tts.TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "home")
+            }
+            // Listening starts after roughly the time the sentence takes
+            main.postDelayed({ if (!isDestroyed) done() }, minOf(words.length * 70L, 20_000L))
+        }
+        phone = engine
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        standby()
+    }
+
+    /** Wait for "Hey JARVIS" once the greeting is over. */
+    private fun standby() {
+        if (visible && Brain.prefs(this).getBoolean("auto_listen", true) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) talk(WakeWordService.ACTION_STANDBY)
+    }
+
+    private fun askPermissions() {
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CALENDAR,
+            Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val prefs = Brain.prefs(this)
+        if (missing.isNotEmpty() && !prefs.getBoolean("asked_home", false)) {
+            prefs.edit().putBoolean("asked_home", true).apply()
+            requestPermissions(missing.toTypedArray(), 1)
+        }
+    }
+
+    private fun boot() {
+        checking = true
+        val cover = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(argb("#060C16"))
+            isClickable = true
+            fitsSystemWindows = true
+            setPadding(u(24), u(90), u(24), u(24))
+        }
+        val core = SpinView(this)
+        val status = text("Starting up", 22f, HudDesign.WHITE, true).apply { gravity = Gravity.CENTER }
+        val log = text("", 14f, "#9DB2C4").apply { gravity = Gravity.CENTER }
+        cover.addView(core, LinearLayout.LayoutParams(u(300), u(300)))
+        cover.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(34) })
+        cover.addView(log, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(16) })
+        root.addView(cover, FrameLayout.LayoutParams(-1, -1))
+
+        Thread {
+            val result = Startup.run(applicationContext)
+            val words = Startup.greeting(applicationContext, result)
+            main.post {
+                if (isDestroyed) return@post
+                val colors = IntArray(result.agents.size) { argb("#252B38") }
+                val lines = ArrayList<String>()
+                fun step(i: Int) {
+                    if (isDestroyed) return
+                    if (i < result.agents.size) {
+                        val check = result.agents[i]
+                        colors[i] = argb(when (check.level) {
+                            Startup.OK -> HudDesign.GREEN
+                            Startup.LIMITED -> HudDesign.AMBER
+                            else -> HudDesign.RED
+                        })
+                        core.segments = colors.copyOf()
+                        status.text = "Checking ${check.name.lowercase()}"
+                        lines.add("${check.name}  •  ${check.note}")
+                        log.text = lines.takeLast(5).joinToString("\n")
+                        main.postDelayed({ step(i + 1) }, 110)
+                        return
+                    }
+                    report = result
+                    greeting = words
+                    bootedAt = SystemClock.elapsedRealtime()
+                    checking = false
+                    core.fast = false
+                    status.text = if (result.problems.isEmpty()) "Everything is working" else "${result.problems.size} to look at"
+                    log.text = words
+                    render()
+                    speak(words) { standby() }
+                    fun close() { if (cover.parent != null) { root.removeView(cover); askPermissions() } }
+                    cover.setOnClickListener { close() }
+                    main.postDelayed({ close() }, 4500)
+                }
+                step(0)
+            }
+        }.start()
+    }
+
+    // ---------- sports, music and OTT ----------
+
+    private fun <T> feed(key: String, cache: HashMap<String, kotlin.Pair<Long, List<T>>>, age: Long, work: () -> List<T>): List<T>? {
+        val saved = cache[key]
+        if (saved != null && System.currentTimeMillis() - saved.first < age) return saved.second
+        if (feedFailed != key && loading != key) {
+            loading = key
+            Thread {
+                val result = runCatching(work)
+                main.post {
+                    loading = ""
+                    result.onSuccess { cache[key] = System.currentTimeMillis() to it }
+                    result.onFailure { feedFailed = key; feedError = it.message.orEmpty() }
+                    if (!isDestroyed) render()
+                }
+            }.start()
+        }
+        return saved?.second
+    }
+
+    private fun web(address: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(address))) }
+            .onFailure { show("Cannot open", "No app can open this link.") }
+    }
+
+    private fun waiting(key: String) {
+        add(if (feedFailed == key) card("Could not load", feedError.ifEmpty { "Check your internet connection." } +
+            "\nTap to try again.", "warn", HudDesign.AMBER) { feedFailed = ""; render() }
+        else card("Loading…", "Fetching the latest list.", "clock"), 10)
+    }
+
+    private fun sportsScreen() {
+        subtitle.text = "SPORTS CENTRE • SCORES FROM ESPN"
+        chips(*Feeds.SPORTS.keys.map { name ->
+            (if (name == sport) "■ $name" else name) to { sport = name; feedFailed = ""; render() }
+        }.toTypedArray(), bracket = false, top = 4)
+        val chosen = sport
+        val list = feed(chosen, matches, 60_000L) { Feeds.matches(chosen) }
+        if (list == null) { waiting(chosen); return }
+        if (list.isEmpty()) add(card("No matches", "Nothing listed for $chosen right now.", "clock"), 10)
+        list.forEach { game ->
+            val live = game.state.startsWith("LIVE")
+            add(card(game.title, listOf(game.score, game.state, game.league.takeIf { it != chosen }.orEmpty())
+                .filter { it.isNotBlank() }.joinToString("\n"), if (live) "bolt" else "trend",
+                if (live) HudDesign.GREEN else HudDesign.CYAN, border = if (live) "#2B7A5A" else "#27445A") {
+                command("search ${game.title} ${game.league} match")
+            }, 9)
+        }
+        chips("Refresh" to { matches.remove(chosen); feedFailed = ""; render() },
+            "Sports news" to { command("latest $chosen news today") })
+    }
+
+    private fun musicScreen() {
+        subtitle.text = "MUSIC DECK • PLAYS FROM YOUTUBE"
+        val query = field("", "Song, artist or mood…").apply {
+            background = shape("#152537", "#34536B", 10)
+            setPadding(u(15), u(14), u(15), u(14))
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { view, _, _ ->
+                if (view.text.isNotBlank()) command("play ${view.text}")
+                true
+            }
+        }
+        add(query, 6)
+        fun key(code: Int) {
+            val audio = getSystemService(android.media.AudioManager::class.java)
+            audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+            audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+        }
+        add(row(pill("Back", "send", "#6FD6FF") { key(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
+            pill("Pause", "speaker", "#6FE6C4") { key(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
+            pill("Next", "send", "#6FD6FF") { key(android.view.KeyEvent.KEYCODE_MEDIA_NEXT) }), 12)
+        listOf("Hindi hits" to "latest Hindi songs", "Punjabi" to "latest Punjabi songs",
+            "English pop" to "top English pop songs", "Lo-fi focus" to "lofi beats for focus",
+            "Workout" to "workout music mix", "Old classics" to "old Hindi classic songs",
+            "Devotional" to "devotional bhajans", "Sleep" to "calm sleep music").chunked(2).forEach { two ->
+            add(row(*two.map { (name, words) ->
+                card(name, "Tap to play", "speaker", "#B58AFF") { command("play $words") }
+            }.toTypedArray()), 10)
+        }
+        val typed = { android.net.Uri.encode(query.text.toString().ifBlank { "top songs" }) }
+        chips("Spotify" to { web("https://open.spotify.com/search/${typed()}") },
+            "YouTube Music" to { web("https://music.youtube.com/search?q=${typed()}") })
+    }
+
+    private fun ottScreen() {
+        subtitle.text = "OTT ACCESS • POPULAR NOW, BEST RATED FIRST"
+        add(row(pill(if (!series) "■ Movies" else "Movies", "spark", "#6FD6FF") { series = false; feedFailed = ""; render() },
+            pill(if (series) "■ Series" else "Series", "spark", "#B58AFF") { series = true; feedFailed = ""; render() }), 4)
+        chips(*listOf("All", "Action", "Comedy", "Drama", "Thriller", "Sci-Fi", "Horror", "Animation").map { name ->
+            val value = if (name == "All") "" else name
+            (if (genre == value) "■ $name" else name) to { genre = value; feedFailed = ""; render() }
+        }.toTypedArray(), bracket = false, top = 9)
+        fun app(name: String, id: String, site: String) = pill(name, "lock", "#9FB0FF") {
+            val launch = packageManager.getLaunchIntentForPackage(id)
+            if (launch != null) startActivity(launch) else web(site)
+        }
+        add(row(app("Netflix", "com.netflix.mediaclient", "https://www.netflix.com"),
+            app("Prime", "com.amazon.avod.thirdpartyclient", "https://www.primevideo.com"),
+            app("Hotstar", "in.startv.hotstar", "https://www.hotstar.com")), 10)
+        val isSeries = series
+        val chosen = genre
+        val key = "$isSeries/$chosen"
+        val list = feed(key, shows, 6 * 3_600_000L) { Feeds.popular(isSeries, chosen) }
+        if (list == null) { waiting(key); return }
+        if (list.isEmpty()) add(card("Nothing found", "Try another genre.", "clock"), 10)
+        list.forEach { item ->
+            val rating = item.rating?.let { "IMDb $it" } ?: "No IMDb rating"
+            add(card("$rating  •  ${item.name}", listOf(item.year, item.genres).filter { it.isNotBlank() }.joinToString("  •  "),
+                "spark", HudDesign.AMBER) {
+                AlertDialog.Builder(this).setTitle(item.name)
+                    .setItems(arrayOf("Where to watch", "Open on IMDb", "Play trailer")) { _, which ->
+                        when (which) {
+                            0 -> web("https://www.justwatch.com/in/search?q=${android.net.Uri.encode(item.name)}")
+                            1 -> web("https://www.imdb.com/title/${item.id}/")
+                            else -> command("play ${item.name} ${item.year} official trailer")
+                        }
+                    }.show()
+            }, 9)
+        }
+        add(text("Source: Cinemeta catalog, IMDb ratings as it reports them", 10.5f, "#8FA6BA")
+            .apply { gravity = Gravity.CENTER }, 10)
     }
 
     private fun vortexScreen(missions: List<JSONObject>) {
@@ -643,7 +944,7 @@ class HudActivity : Activity() {
         add(row(
             card("Active tasks", "${active(missions).size}\n\nKnowledge graph\n${Graph.links(this).size} links", "target") { open("MISSIONS") },
             card("Approval queue", "$queue pending\n\nTimeline\n${Autopilot.events(this).lastOrNull() ?: "No events yet"}", "note", HudDesign.AMBER) {
-                screen(VortexActivity::class.java)
+                show("Timeline", (Autopilot.proposals(this).map { "Proposed: $it" } + Autopilot.events(this).takeLast(20)).joinToString("\n\n"))
             }), 10)
         add(card("Team (${Team.agents(this).size} new agents)", Team.agents(this).joinToString("\n") {
             "${it.optString("name")}: ${it.optString("job").take(80)}"
@@ -652,8 +953,7 @@ class HudActivity : Activity() {
             (if (on) "Stop autopilot" else "Start autopilot") to { Autopilot.set(this, !on); render() },
             "Financial intel" to { open("FINANCE") }, "Knowledge graph" to { open("GRAPH") },
             "Rules" to { show("Approved rules", Autopilot.lessons(this).joinToString("\n\n")) },
-            "Improve" to { command("find improvements") },
-            "Command view" to { screen(VortexActivity::class.java) })
+            "Improve" to { command("find improvements") })
     }
 
     private fun voiceScreen() {
@@ -678,14 +978,22 @@ class HudActivity : Activity() {
         said.background = glowing("#0D1D2E", "#3C86A8")
         said.setPadding(u(19), u(17), u(19), u(14))
         add(said, 6, 14)
+        if (!mic) add(card("Microphone is off", "Tap to allow it.", "warn", HudDesign.AMBER) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        }, 10)
+        if (Providers.voiceError.isNotEmpty()) add(card("Fish voice error", Providers.voiceError.take(160) +
+            "\nThe phone's voice is used until this is fixed.", "warn", HudDesign.AMBER) { screen(KeysActivity::class.java) }, 10)
+        if (locked) add(card("Voice lock is on", "It can reject your own voice. Tap to change it.", "voiceid", HudDesign.AMBER) {
+            chat("@settings")
+        }, 10)
         add(row(
             card("Voice Selector", "One Fish Audio voice for everything. Tap to change.", "wave") { screen(KeysActivity::class.java) },
-            card("Voice Lock Security", if (locked) "On: answers only your voice" else "Off: answers any voice", "voiceid") { finish() }), 12)
+            card("Voice Lock Security", if (locked) "On: answers only your voice" else "Off: answers any voice", "voiceid") { chat("@settings") }), 12)
         add(row(
             card("Speech-to-Text", "Android speech recognition on this phone", "text") { command("voice log") },
             card("Ambient Audio Ducking", "Lowers other apps while talking", "speaker") { open("SETTINGS") }), 10)
         chips("Interrupt" to { talk(WakeWordService.ACTION_INTERRUPT) }, "Change voice" to { screen(KeysActivity::class.java) },
-            "Text chat" to { finish() }, "End session" to { talk(WakeWordService.ACTION_STANDBY) },
+            "Text chat" to { chat() }, "End session" to { talk(WakeWordService.ACTION_STANDBY) },
             "Talk" to { talk(WakeWordService.ACTION_TALK) }, "Voice log" to { command("voice log") })
     }
 
@@ -923,7 +1231,7 @@ class HudActivity : Activity() {
         finder.setPadding(u(15), u(14), u(15), u(14))
         add(finder, 10)
         chips("Search graph" to { open("GRAPH") }, "Import memories" to { command("open my files") },
-            "Chat history" to { finish() }, "Audit log" to { show("Audit log", audit()) })
+            "Chat history" to { chat() }, "Audit log" to { show("Audit log", audit()) })
     }
 
     private fun searchScreen() {
@@ -1051,7 +1359,7 @@ class HudActivity : Activity() {
         val routing = section("Model Routing Configuration")
         routing.line("Primary Reasoning Engine", strong, null) { model("Strong model", "smart_model", strong) }
         routing.line("Fallback Model", fast, null) { model("Fast model", "model", fast) }
-        routing.line("Gemini key ${saved("gemini")} • Tavily key", saved("tavily"), null) { finish() }
+        routing.line("Gemini key ${saved("gemini")} • Tavily key", saved("tavily"), null) { chat("@settings") }
         routing.line("More API keys", "add or test", null) { screen(KeysActivity::class.java) }
         add(routing, 8)
 
@@ -1070,7 +1378,6 @@ class HudActivity : Activity() {
         val system = section("System Automation & Background Service")
         system.flag("Quiet Mode", "quiet", false)
         system.flag("Offline Mode", "offline", false)
-        system.flag("Open This HUD At Start", "hud_home", true)
         add(system, 10)
 
         val test = column(text("DIAGNOSTIC TEST: [ RUN SYSTEM CHECK ]", 13f, HudDesign.GREEN, true),
