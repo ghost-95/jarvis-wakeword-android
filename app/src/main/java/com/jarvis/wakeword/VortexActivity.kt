@@ -22,6 +22,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.PI
@@ -177,6 +178,9 @@ class VortexActivity : Activity() {
     private lateinit var queue: LinearLayout
     private lateinit var timeline: TextView
     private lateinit var power: TextView
+    private lateinit var missionFocus: TextView
+    private lateinit var missionProgress: ProgressBar
+    private lateinit var agentTelemetry: TextView
 
     private val refresh = object : Runnable {
         override fun run() {
@@ -229,6 +233,50 @@ class VortexActivity : Activity() {
 
         core = VortexView(this)
         page.addView(core, LinearLayout.LayoutParams(-1, dp(340)))
+
+        page.addView(HudDesign.section(this, "Active intelligence"))
+
+        missionFocus = HudDesign.text(
+            this,
+            "CORE STANDBY\nAwaiting mission assignment.",
+            12f,
+            HudDesign.WHITE,
+            true
+        )
+        missionFocus.background = HudDesign.panel(
+            this, "#0D1927", "#28516E", 14
+        )
+        missionFocus.setPadding(dp(15), dp(14), dp(15), dp(14))
+        page.addView(missionFocus)
+
+        missionProgress = ProgressBar(
+            this, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 1
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(
+                HudDesign.color(HudDesign.CYAN)
+            )
+            progressBackgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.rgb(35, 51, 68))
+        }
+        page.addView(missionProgress, LinearLayout.LayoutParams(-1, dp(7)).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(10)
+        })
+
+        agentTelemetry = HudDesign.text(
+            this,
+            "AGENT NETWORK  /  ALL NODES STANDBY",
+            10f,
+            HudDesign.MUTED,
+            true
+        )
+        agentTelemetry.background = HudDesign.panel(
+            this, "#0A1522", "#263E55", 12
+        )
+        agentTelemetry.setPadding(dp(13), dp(12), dp(13), dp(12))
+        page.addView(agentTelemetry)
 
         page.addView(HudDesign.text(
             this,
@@ -393,6 +441,45 @@ class VortexActivity : Activity() {
             }
         }
         core.invalidate()
+
+        val activeSteps = running?.optJSONArray("steps")
+        val stepCount = activeSteps?.length() ?: 0
+        val completedSteps = if (activeSteps == null) 0 else
+            (0 until stepCount).count {
+                activeSteps.optJSONObject(it)?.optString("status") == "DONE"
+            }
+
+        val currentStep = if (activeSteps == null) null else
+            (0 until stepCount)
+                .mapNotNull { activeSteps.optJSONObject(it) }
+                .firstOrNull { it.optString("status") == "RUNNING" }
+
+        val activeAgent = currentStep?.optString("agent")
+            ?.takeIf { !it.isNullOrBlank() }
+            ?: core.active.ifBlank { "CORE STANDBY" }
+
+        missionFocus.text = if (running == null) {
+            val approvals = missions.count {
+                it.optString("status") == "WAITING_FOR_APPROVAL"
+            }
+            if (approvals > 0) {
+                "MISSION CONTROL\n$approvals mission(s) awaiting your approval."
+            } else {
+                "CORE STANDBY\nNo active mission. Awaiting your instructions."
+            }
+        } else {
+            "ACTIVE OBJECTIVE\n${running.optString("goal")}\n\n" +
+                "ACTIVE AGENT  /  $activeAgent\n" +
+                (currentStep?.optString("task") ?: "Preparing next operation…")
+        }
+
+        missionProgress.max = maxOf(stepCount, 1)
+        missionProgress.progress = completedSteps
+
+        agentTelemetry.text =
+            "NEURAL NETWORK  /  ${if (running == null) "STANDBY" else "ACTIVE"}\n" +
+            "CURRENT NODE  /  $activeAgent\n" +
+            "MISSION PROGRESS  /  $completedSteps OF $stepCount STEPS"
 
         val done = missions.count {
             it.optString("status") == "COMPLETED"
