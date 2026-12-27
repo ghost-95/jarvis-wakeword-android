@@ -88,7 +88,7 @@ class CallActivity : Activity() {
                 tts?.speak(words, TextToSpeech.QUEUE_FLUSH, Brain.speechParams(this), "reminder")
                 Unit
             }
-            if (Providers.voiceReady(this)) Providers.speak(this, words, {}, phone) else phone()
+            if (Providers.voiceReady(this)) Providers.speak(this, words, {}, {})
         }, LinearLayout.LayoutParams(side))
         root.addView(row)
         setContentView(root)

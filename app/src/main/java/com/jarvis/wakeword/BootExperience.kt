@@ -131,7 +131,7 @@ object BootExperience {
                     }
                     Unit
                 }
-                if (Providers.voiceReady(context)) Providers.speak(context, words, {}, phone) else phone()
+                if (Providers.voiceReady(context)) Providers.speak(context, words, {}, {})
             }
         }, 1600L)
     }
