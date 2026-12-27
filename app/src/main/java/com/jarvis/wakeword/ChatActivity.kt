@@ -1043,30 +1043,94 @@ class ChatActivity : Activity() {
     /** Reads an image, PDF or text file of up to 4 MB. Throws with a readable reason. */
     private fun readFile(uri: Uri): Attachment {
         var name = "file"
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
-        val mime = contentResolver.getType(uri) ?: ""
-        if (mime.startsWith("image/") && Build.VERSION.SDK_INT >= 28) {
-            val picture = Base64.encodeToString(shrink(uri), Base64.NO_WRAP)
-            return Attachment(name, "image/jpeg", picture, null)
-        }
-        val limit = 4 * 1024 * 1024
-        val bytes = contentResolver.openInputStream(uri)!!.use { stream ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(65536)
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                out.write(buffer, 0, count)
-                if (out.size() > limit) throw Exception("That file is larger than 4 MB.")
+
+        contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use {
+            if (it.moveToFirst()) {
+                name = it.getString(0) ?: name
             }
-            out.toByteArray()
         }
-        if (mime.startsWith("image/") || mime == "application/pdf") {
-            return Attachment(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP), null)
+
+        val mime = contentResolver.getType(uri)
+            ?: "application/octet-stream"
+
+        val stored = JarvisFileVault.stage(
+            applicationContext,
+            uri,
+            name
+        )
+
+        val staged = stored.file
+
+        if (JarvisFileVault.isText(mime, name)) {
+            val preview = JarvisFileVault.textPreview(staged)
+
+            val note = if (
+                stored.size > preview.toByteArray(Charsets.UTF_8).size
+            ) {
+                "\n\n[Preview only. The complete original is stored locally. " +
+                    "AI context limits may prevent analysing the entire file.]"
+            } else ""
+
+            return Attachment(
+                name,
+                mime,
+                null,
+                preview + note,
+                staged.absolutePath,
+                stored.size
+            )
         }
-        if (bytes.contains(0.toByte())) throw Exception("I can only read images, PDFs and text files.")
-        return Attachment(name, "text/plain", null, String(bytes).take(100000))
+
+        if (
+            (mime.startsWith("image/") || mime == "application/pdf") &&
+            stored.size <= 4L * 1024L * 1024L
+        ) {
+            val payload = if (
+                mime.startsWith("image/") &&
+                android.os.Build.VERSION.SDK_INT >= 28
+            ) {
+                Base64.encodeToString(
+                    shrink(uri),
+                    Base64.NO_WRAP
+                )
+            } else {
+                Base64.encodeToString(
+                    staged.readBytes(),
+                    Base64.NO_WRAP
+                )
+            }
+
+            return Attachment(
+                name,
+                mime,
+                payload,
+                null,
+                staged.absolutePath,
+                stored.size
+            )
+        }
+
+        val detail =
+            "The complete file is stored in JARVIS File Vault. " +
+            "Name: $name. Type: $mime. Size: ${stored.size} bytes. " +
+            "SHA-256: ${stored.sha256}. " +
+            "The current AI upload integration cannot analyse this large " +
+            "binary file yet."
+
+        return Attachment(
+            name,
+            mime,
+            null,
+            detail,
+            staged.absolutePath,
+            stored.size
+        )
     }
 
     private fun send(message: String, file: Attachment?) {
@@ -1162,6 +1226,7 @@ class ChatActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        JarvisStorageGuardian.onAppVisible(this)
         visible = true
 
         val filter = IntentFilter(WakeWordService.ACTION_STATUS)

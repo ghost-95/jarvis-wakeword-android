@@ -20,7 +20,14 @@ import java.util.Date
 import java.util.Locale
 
 /** A file the user attached. Text files fill [text], images and PDFs fill [data]. */
-class Attachment(val name: String, val mime: String, val data: String?, val text: String?)
+class Attachment(
+    val name: String,
+    val mime: String,
+    val data: String?,
+    val text: String?,
+    val localPath: String? = null,
+    val sizeBytes: Long = 0L
+)
 
 object Brain {
 
@@ -130,6 +137,7 @@ Follow the preferences in the saved memories."""
     }
 
     private var chatFile: File? = null
+    private var appContext: Context? = null
 
     /** Restores the saved conversation. Safe to call more than once. */
     @Synchronized
@@ -137,6 +145,7 @@ Follow the preferences in the saved memories."""
         if (chatFile != null) return
         val file = File(context.filesDir, "chat.json")
         chatFile = file
+        appContext = context.applicationContext
         val stored = runCatching {
             val array = JSONArray(file.readText())
             List(array.length()) { array.getString(it) }
@@ -158,6 +167,10 @@ Follow the preferences in the saved memories."""
 
     fun show(line: String) {
         val tagged = "$line$MARK${agent.name}"
+        appContext?.let { context ->
+            runCatching { JarvisArchive.append(context, tagged) }
+            runCatching { JarvisStorageGuardian.observeChat(context, tagged) }
+        }
         main.post {
             log.add(tagged)
             while (log.size > 100) log.removeAt(0)
