@@ -136,18 +136,55 @@ object Agents {
         }
     }
 
-    private val topics = listOf(
-        "LINGUA" to "\\b(translate|how do you say|in hindi|in english)\\b",
-        "COACH" to "\\b(reply to|what should i say|draft a (message|reply))\\b",
-        "CODER" to "\\b(code|coding|python|kotlin|javascript|debug|script)\\b",
-        "TUTOR" to "\\b(teach me|explain|help me learn|how does)\\b",
-        "PLANNER" to "\\b(plan|roadmap|strategy|study schedule)\\b"
+    /**
+     * Intent-based specialist routing.
+     * Multiple matching signals increase confidence.
+     * Ties remain with CORE instead of guessing.
+     */
+    private val topicRules = listOf(
+        "LINGUA" to listOf(
+            Regex("\\b(translate|translation|translator|pronunciation)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(how (do|would) (i|you) say|meaning of .+ in (hindi|english))\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(hindi mein|english mein|hindi me|english me|kaise bolte|anuvaad|anuvad|iska matlab)\\b", RegexOption.IGNORE_CASE)
+        ),
+        "COACH" to listOf(
+            Regex("\\b(reply to|what should i say|respond to|what do i reply)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(draft|write|compose) (a )?(message|reply|response|email)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(kya jawab doon|kya reply karun|jawab likho|message ka reply|reply bana do)\\b", RegexOption.IGNORE_CASE)
+        ),
+        "CODER" to listOf(
+            Regex("\\b(code|coding|program|programming|debug|debugging|compile|compiler)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(python|kotlin|javascript|java|gradle|sql|stack trace)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(api|function|class|script|software|app build|build apk)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(error|exception|crash|bug)\\b.{0,50}\\b(fix|solve|debug|code|build)\\b", RegexOption.IGNORE_CASE)
+        ),
+        "TUTOR" to listOf(
+            Regex("\\b(teach me|help me learn|quiz me|practice question|lesson)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(explain|understand|learn)\\b.{0,60}\\b(concept|topic|how|why|what)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(how does .+ work|why does .+ happen)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(samjhao|samjha do|sikhao|mujhe sikhao|quiz lo)\\b", RegexOption.IGNORE_CASE)
+        ),
+        "PLANNER" to listOf(
+            Regex("\\b(roadmap|study schedule|action plan|project plan|weekly plan|milestones)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(plan|organize|schedule)\\b.{0,60}\\b(project|week|study|work|goal|routine)\\b", RegexOption.IGNORE_CASE),
+            Regex("\\b(strategy|time table|timetable|yojana|plan banao|schedule banao)\\b", RegexOption.IGNORE_CASE)
+        )
     )
 
-    /** Picks a specialist from the wording, so no name has to be spoken. */
-    fun classify(message: String): Agent? = topics
-        .firstOrNull { Regex(it.second, RegexOption.IGNORE_CASE).containsMatchIn(message) }
-        ?.let { byName(it.first) }
+    /** Select only when one specialist has a clear signal advantage. */
+    fun classify(message: String): Agent? {
+        val scores = topicRules.map { (name, rules) ->
+            name to rules.count { it.containsMatchIn(message) }
+        }.sortedByDescending { it.second }
+
+        if (scores.isEmpty() || scores[0].second == 0) return null
+
+        if (scores.size > 1 && scores[0].second == scores[1].second) {
+            return null
+        }
+
+        return byName(scores[0].first)
+    }
 
     /** Real checks only. */
     fun checks(context: Context): List<Pair<String, Boolean>> = listOf(
