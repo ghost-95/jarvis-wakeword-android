@@ -440,11 +440,11 @@ class HudActivity : Activity() {
     private fun text(value: String, size: Float = 13f, color: String = HudDesign.WHITE, bold: Boolean = false) =
         TextView(this).apply {
             text = value
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * 1.18f)
             setTextColor(argb(color))
             typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
             includeFontPadding = false
-            setLineSpacing(3 * k, 1f)
+            setLineSpacing(4 * k, 1.04f)
         }
 
     private fun shape(fill: String, border: String, radius: Number = 10, width: Float = 1.3f) =
@@ -489,13 +489,13 @@ class HudActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = shape(fill, border)
             setPadding(u(13), u(12), u(13), u(13))
-            val head = text(title, 14.5f, HudDesign.WHITE, true)
+            val head = text(title, 15.5f, HudDesign.WHITE, true)
             if (mark.isEmpty()) addView(head) else addView(LinearLayout(this@HudActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(icon(mark, accent, 24))
                 addView(head, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(9) })
             })
-            addView(text(value, 11.8f, "#9DB2C4").apply { setPadding(0, u(7), 0, 0) })
+            addView(text(value, 13.2f, "#9DB2C4").apply { setPadding(0, u(7), 0, 0) })
             if (click != null) setOnClickListener { click() }
         }
 
@@ -504,7 +504,7 @@ class HudActivity : Activity() {
         background = shape("#101F30", "#2C4A62", 9)
         setPadding(u(12), u(13), u(8), u(13))
         addView(icon(mark, color, 22))
-        addView(text(title, 13.5f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(10) })
+        addView(text(title, 14.5f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(10) })
         setOnClickListener { click() }
     }
 
@@ -513,7 +513,7 @@ class HudActivity : Activity() {
         val line = LinearLayout(this).apply { setPadding(u(18), 0, u(18), 0) }
         items.forEach { (name, click) ->
             val warn = name.startsWith("End") || name.startsWith("Reject") || name.startsWith("Deny") || name.startsWith("Stop")
-            line.addView(text(if (bracket) "[ ${name.uppercase()} ]" else name.uppercase(), 12f,
+            line.addView(text(if (bracket) "[ ${name.uppercase()} ]" else name.uppercase(), 13.5f,
                 if (warn) HudDesign.RED else "#C9DCEC").apply {
                 background = shape(if (warn) "#2A1420" else "#101F30", if (warn) "#8A3346" else "#2C4A62", 6)
                 setPadding(u(11), u(10), u(11), u(10))
@@ -526,7 +526,7 @@ class HudActivity : Activity() {
     private fun result() {
         val answer = answers[tab] ?: return
         if (tab == "CODE LAB" || tab == "CHAT") return
-        val view = text(answer, 13.5f).apply {
+        val view = text(answer, 14.5f).apply {
             background = shape("#0B1928", "#3C86A8", 12)
             setPadding(u(15), u(14), u(15), u(14))
             setTextIsSelectable(true)
@@ -539,7 +539,7 @@ class HudActivity : Activity() {
         setText(start)
         hint = hintText
         setSingleLine(true)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * k)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 17.5f * k)
         setTextColor(argb(HudDesign.WHITE))
         setHintTextColor(argb("#7690A6"))
         background = null
@@ -555,14 +555,14 @@ class HudActivity : Activity() {
         window.statusBarColor = argb("#0A1420")
         window.navigationBarColor = argb("#070E18")
 
-        title = text("J.A.R.V.I.S.", 26f, "#8FE9FF").apply {
+        title = text("J.A.R.V.I.S.", 28f, "#8FE9FF").apply {
             gravity = Gravity.CENTER
             typeface = resources.getFont(R.font.orbitron)
             letterSpacing = 0.06f
             setShadowLayer(14 * k, 0f, 0f, argb("#2FCBFF"))
             setSingleLine(true)
         }
-        subtitle = text("", 11.5f, "#8FA6BA").apply { gravity = Gravity.CENTER; setSingleLine(true) }
+        subtitle = text("", 12.5f, "#8FA6BA").apply { gravity = Gravity.CENTER; setSingleLine(true) }
         rightButton = FrameLayout(this)
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -583,7 +583,7 @@ class HudActivity : Activity() {
         }
         scroll = ScrollView(this).apply { addView(body); isVerticalScrollBarEnabled = false }
         input = field("", "").apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 14 * k)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f * k)
             background = shape("#152537", "#34536B", 26)
             setPadding(u(18), u(14), u(14), u(14))
             imeOptions = EditorInfo.IME_ACTION_SEND
@@ -756,13 +756,13 @@ class HudActivity : Activity() {
                 isFocusable = true
                 background = if (selected) shape("#202B49", "#6C78C8", 12, 1.2f)
                     else shape("#00000000", "#00000000", 12, 0f)
-                addView(text(glyph, 21f, if (selected) "#A8E9FF" else "#8295B5", selected).apply {
+                addView(text(glyph, 22f, if (selected) "#A8E9FF" else "#8295B5", selected).apply {
                     gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, u(25)))
-                addView(text(label, 9f, if (selected) "#D9F6FF" else "#8FA2BC", selected).apply {
+                }, LinearLayout.LayoutParams(-1, u(28)))
+                addView(text(label, 10.5f, if (selected) "#D9F6FF" else "#8FA2BC", selected).apply {
                     gravity = Gravity.CENTER
                     setSingleLine(true)
-                }, LinearLayout.LayoutParams(-1, u(15)))
+                }, LinearLayout.LayoutParams(-1, u(19)))
                 contentDescription = label
                 setOnClickListener {
                     val destinationPages = GROUPS[destination] ?: return@setOnClickListener
@@ -1533,7 +1533,7 @@ class HudActivity : Activity() {
             strip.setSpan(ForegroundColorSpan(argb(if (change.startsWith("-")) HudDesign.RED else HudDesign.GREEN)),
                 start, strip.length, 0)
         }
-        add(text("", 12f, "#C9DCEC").apply {
+        add(text("", 13.5f, "#C9DCEC").apply {
             text = if (strip.isNotEmpty()) strip
                 else if (Vault.has(context, "finnhub")) "Loading share prices…" else "Add a Finnhub key for live share prices"
             gravity = Gravity.CENTER
@@ -1785,7 +1785,7 @@ class HudActivity : Activity() {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, u(10), 0, u(10))
-                addView(text("$name: [ $value ]", 12.5f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text("$name: [ $value ]", 13.5f), LinearLayout.LayoutParams(0, -2, 1f))
                 if (on != null) addView(FrameLayout(context).apply {
                     background = shape(if (on) "#1E6C8C" else "#1B2A3A", if (on) "#6FE0FF" else "#41566A", 11)
                     addView(View(context).apply { this.background = shape(if (on) "#C8F6FF" else "#8AA0B4", "#FFFFFF", 9) },
