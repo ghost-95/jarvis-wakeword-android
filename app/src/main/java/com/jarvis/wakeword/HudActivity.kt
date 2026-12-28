@@ -218,6 +218,10 @@ class HudActivity : Activity() {
     private val k by lazy { resources.displayMetrics.widthPixels / DESIGN_WIDTH }
     private fun u(v: Number) = (v.toFloat() * k).toInt()
 
+    // Keep content margins usable on narrow phones and large displays.
+    private fun responsiveSide(v: Number): Int =
+        minOf(u(v), HudDesign.dp(this, 24))
+
     private fun text(value: String, size: Float = 13f, color: String = HudDesign.WHITE, bold: Boolean = false) =
         TextView(this).apply {
             text = value
@@ -256,7 +260,9 @@ class HudActivity : Activity() {
 
     private fun add(view: View, top: Number = 10, side: Number = 18, height: Int = -2) =
         body.addView(view, LinearLayout.LayoutParams(-1, height).apply {
-            topMargin = u(top); marginStart = u(side); marginEnd = u(side)
+            topMargin = u(top)
+            marginStart = responsiveSide(side)
+            marginEnd = responsiveSide(side)
         })
 
     private fun art(view: ArtView, top: Number = 0) {
@@ -333,8 +339,13 @@ class HudActivity : Activity() {
         super.onCreate(state)
         Brain.load(this)
         tab = state?.getString("tab") ?: intent.getStringExtra("screen") ?: "HOME"
-        window.statusBarColor = argb("#0A1420")
-        window.navigationBarColor = argb("#070E18")
+        // Draw edge-to-edge; the root view applies safe system-bar insets.
+        window.statusBarColor = 0x00000000
+        window.navigationBarColor = 0x00000000
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
 
         title = text("J.A.R.V.I.S.", 33f, "#8FE9FF").apply {
             gravity = Gravity.CENTER
@@ -389,15 +400,33 @@ class HudActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
-            fitsSystemWindows = true
+            fitsSystemWindows = false
+            clipChildren = false
+            clipToPadding = false
             addView(header)
             addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
             addView(tabs)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(8)) })
         }
-        root = FrameLayout(this).apply { addView(screenView) }
+        root = FrameLayout(this).apply {
+            setBackgroundColor(argb("#070E18"))
+            clipChildren = false
+            clipToPadding = false
+            addView(screenView, FrameLayout.LayoutParams(-1, -1))
+
+            // Respect camera cutouts, status bar and navigation/gesture area.
+            setOnApplyWindowInsetsListener { view, insets ->
+                val left = insets.systemWindowInsetLeft
+                val top = insets.systemWindowInsetTop
+                val right = insets.systemWindowInsetRight
+                val bottom = insets.systemWindowInsetBottom
+                view.setPadding(left, top, right, bottom)
+                insets
+            }
+        }
         setContentView(root)
+        root.requestApplyInsets()
         render()
     }
 
