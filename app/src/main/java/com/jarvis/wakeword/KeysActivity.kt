@@ -67,12 +67,12 @@ class KeysActivity : Activity() {
         section("Brain: Groq", "console.groq.com → API Keys. Default model: openai/gpt-oss-20b.",
             "groq", "groq" to "Groq API key", "groq_model" to "Model (blank = openai/gpt-oss-20b)")
 
-        section("Voice: ElevenLabs",
-            "elevenlabs.io → Developers → API Keys. Default model: eleven_flash_v2_5. Phone TTS remains the fallback.",
+        section("Voice: Fish Audio",
+            "fish.audio → API Keys. Recommended model: s3-pro. Speech uses API credit. Android TTS remains the automatic fallback.",
             "voice",
-            "eleven" to "ElevenLabs API key",
-            "eleven_voice" to "Voice ID (optional)",
-            "eleven_model" to "Model (optional; default eleven_flash_v2_5)")
+            "fish" to "Fish Audio API key",
+            "fish_voice" to "Voice model ID (optional)",
+            "fish_model" to "Model (default s3-pro; s3-pro-free for fair-use testing)")
 
         section("Speech recognition: Vosk Offline",
             "Runs locally on your phone. English and Hindi models download once when first needed. No speech API key or per-request transcription charge.",

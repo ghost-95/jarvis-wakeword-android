@@ -30,7 +30,7 @@ object ApiManager {
         ApiProvider("Groq", ApiCategory.AI, listOf("groq")),
         ApiProvider("OpenRouter", ApiCategory.AI, listOf("openrouter")),
         ApiProvider("Tavily", ApiCategory.SEARCH, emptyList(), true, "tavily"),
-        ApiProvider("ElevenLabs", ApiCategory.VOICE, listOf("eleven")),
+        ApiProvider("Fish Audio", ApiCategory.VOICE, listOf("fish")),
         ApiProvider("Vosk Offline", ApiCategory.SPEECH, emptyList(), true),
         ApiProvider("Cloudflare Workers AI", ApiCategory.IMAGES,
             listOf("cf_account", "cf_token")),

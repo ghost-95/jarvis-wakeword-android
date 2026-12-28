@@ -104,36 +104,32 @@ object Providers {
     private fun json(address: String, headers: Map<String, String>, body: JSONObject? = null) =
         JSONObject(String(request(address, headers, body)))
 
-    // ---------- voice ----------
+    // ---------- Fish Audio primary voice ----------
 
-    /** Active voice is currently Android's built-in text-to-speech. */
+    fun voiceReady(context: Context): Boolean =
+        Vault.get(context, "fish").isNotBlank()
 
+    private fun fishAudio(context: Context, text: String): ByteArray {
+        val key = Vault.get(context, "fish")
+        check(key.isNotBlank()) { "Fish Audio API key is missing." }
 
-    fun voiceReady(context: Context): Boolean = true
+        val model = Vault.get(context, "fish_model").ifBlank { "s3-pro" }
+        val voice = Vault.get(context, "fish_voice").trim()
 
-    /** Uses the phone's built-in speech engine. */
-    // PHASE4_ELEVENLABS
-    private fun elevenAudio(context: Context, text: String): ByteArray {
-        val key = Vault.get(context, "eleven")
-        check(key.isNotBlank()) { "ElevenLabs API key is missing." }
+        val body = JSONObject()
+            .put("text", text.take(3000))
+            .put("format", "mp3")
 
-        val voice = Vault.get(context, "eleven_voice")
-            .ifBlank { "JBFqnCBsd6RMkjVDRZzb" }
-        val model = Vault.get(context, "eleven_model")
-            .ifBlank { "eleven_flash_v2_5" }
+        if (voice.isNotBlank()) body.put("reference_id", voice)
 
         return request(
-            "https://api.elevenlabs.io/v1/text-to-speech/$voice/stream?output_format=mp3_44100_128",
+            "https://api.fish.audio/v1/tts",
             mapOf(
-                "xi-api-key" to key,
-                "Accept" to "audio/mpeg"
+                "Authorization" to "Bearer $key",
+                "Accept" to "audio/mpeg",
+                "model" to model
             ),
-            JSONObject()
-                .put("text", text.take(3000))
-                .put("model_id", model)
-                .put("voice_settings", JSONObject()
-                    .put("stability", 0.48)
-                    .put("similarity_boost", 0.78))
+            body
         )
     }
 
@@ -142,16 +138,16 @@ object Providers {
         val mine = ++round
         speaking = true
 
-        if (Vault.get(context, "eleven").isBlank()) {
+        if (Vault.get(context, "fish").isBlank()) {
             phoneSpeak(context.applicationContext, text, mine, done, failed)
             return
         }
 
         Thread {
-            val file = File(context.cacheDir, "jarvis-eleven-$mine.mp3")
+            val file = File(context.cacheDir, "jarvis-fish-$mine.mp3")
             try {
-                val audio = elevenAudio(context, text)
-                check(audio.isNotEmpty()) { "ElevenLabs returned empty audio." }
+                val audio = fishAudio(context, text)
+                check(audio.isNotEmpty()) { "Fish Audio returned empty audio." }
                 file.writeBytes(audio)
 
                 main.post {
@@ -168,7 +164,7 @@ object Providers {
                         mp.setOnPreparedListener {
                             if (mine == round) {
                                 voiceError = ""
-                                lastVoice = "ElevenLabs"
+                                lastVoice = "Fish Audio"
                                 it.start()
                             } else {
                                 runCatching { it.release() }
@@ -187,13 +183,13 @@ object Providers {
                             }
                         }
 
-                        mp.setOnErrorListener { failedPlayer, _, _ ->
-                            runCatching { failedPlayer.release() }
+                        mp.setOnErrorListener { player, _, _ ->
+                            runCatching { player.release() }
                             onlinePlayer = null
                             onlineFile = null
                             file.delete()
                             if (mine == round) {
-                                voiceError = "ElevenLabs playback failed; using phone voice."
+                                voiceError = "Fish Audio playback failed; using Android voice."
                                 phoneSpeak(context.applicationContext, text, mine, done, failed)
                             }
                             true
@@ -205,7 +201,7 @@ object Providers {
                         onlinePlayer = null
                         onlineFile = null
                         file.delete()
-                        voiceError = "ElevenLabs playback failed: ${e.message?.take(100)}"
+                        voiceError = "Fish Audio playback failed: ${e.message?.take(100)}"
                         phoneSpeak(context.applicationContext, text, mine, done, failed)
                     }
                 }
@@ -213,7 +209,7 @@ object Providers {
                 file.delete()
                 main.post {
                     if (mine == round) {
-                        voiceError = "ElevenLabs unavailable: ${e.message?.take(100)}"
+                        voiceError = "Fish Audio unavailable: ${e.message?.take(120)}"
                         phoneSpeak(context.applicationContext, text, mine, done, failed)
                     }
                 }
@@ -429,12 +425,12 @@ object Providers {
             } else {
                 "OpenAI API key is missing."
             }
-            "voice" -> if (Vault.get(context, "eleven").isNotBlank()) {
-                val audio = elevenAudio(context, "JARVIS voice test.")
+            "voice" -> if (Vault.get(context, "fish").isNotBlank()) {
+                val audio = fishAudio(context, "JARVIS voice test.")
                 check(audio.isNotEmpty()) { "Empty audio response." }
-                "PASS: ElevenLabs returned ${audio.size / 1000} KB of audio."
+                "PASS: Fish Audio returned ${audio.size / 1000} KB of audio."
             } else {
-                "Phone TTS is active. Add an ElevenLabs key to enable cloud voice."
+                "Android TTS is active. Add a Fish Audio key to enable cloud voice."
             }
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
