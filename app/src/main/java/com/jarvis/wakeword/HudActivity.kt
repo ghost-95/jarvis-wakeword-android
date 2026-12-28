@@ -444,6 +444,9 @@ class HudActivity : Activity() {
             setTextColor(argb(color))
             typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
             includeFontPadding = false
+            setHorizontallyScrolling(false)
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
             setLineSpacing(4 * k, 1.04f)
         }
 
@@ -460,8 +463,16 @@ class HudActivity : Activity() {
     )).apply { setLayerInset(1, u(3), u(3), u(3), u(3)) }
 
     private fun row(vararg views: View, gap: Int = 10) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.TOP
+        clipChildren = false
+        clipToPadding = false
+        isBaselineAligned = false
         views.forEachIndexed { i, view ->
-            addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (i > 0) marginStart = u(gap) })
+            view.minimumWidth = 0
+            addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (i > 0) marginStart = u(gap)
+            })
         }
     }
 
@@ -579,9 +590,17 @@ class HudActivity : Activity() {
         }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, u(18))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, 0, 0, u(24))
         }
-        scroll = ScrollView(this).apply { addView(body); isVerticalScrollBarEnabled = false }
+        scroll = ScrollView(this).apply {
+            addView(body)
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
         input = field("", "").apply {
             setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f * k)
             background = shape("#152537", "#34536B", 26)
@@ -606,6 +625,8 @@ class HudActivity : Activity() {
         }
         val screenView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
             addView(header)
