@@ -15,6 +15,7 @@ import java.io.DataOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sqrt
 
 object WhisperSpeech {
@@ -39,8 +40,7 @@ object WhisperSpeech {
         val main = Handler(Looper.getMainLooper())
         val app = context.applicationContext
 
-        @Volatile
-        var activeRecorder: AudioRecord? = null
+        val activeRecorder = AtomicReference<AudioRecord?>(null)
 
         fun result(text: String) {
             if (!cancelled.get()) main.post {
@@ -79,7 +79,7 @@ object WhisperSpeech {
                     AudioFormat.ENCODING_PCM_16BIT,
                     bufferSize
                 )
-                activeRecorder = recorder
+                activeRecorder.set(recorder)
 
                 check(recorder.state == AudioRecord.STATE_INITIALIZED) {
                     "Microphone recorder could not initialize."
@@ -137,7 +137,7 @@ object WhisperSpeech {
                 recorder.stop()
                 recorder.release()
                 recorder = null
-                activeRecorder = null
+                activeRecorder.set(null)
 
                 val pcm = samples.toByteArray()
                 val wav = makeWav(pcm)
@@ -156,14 +156,14 @@ object WhisperSpeech {
                     }
                 }
                 runCatching { recorder?.release() }
-                activeRecorder = null
+                activeRecorder.set(null)
             }
         }, "JARVIS-Whisper").start()
 
         return Session {
             cancelled.set(true)
             runCatching {
-                val current = activeRecorder
+                val current = activeRecorder.get()
                 if (current?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     current.stop()
                 }
