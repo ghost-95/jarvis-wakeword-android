@@ -7,6 +7,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        SkillFactory.attach(this)
         // Clear disabled online voice credentials once, on the next app launch.
         val voiceCleanup = Brain.prefs(this)
         if (!voiceCleanup.getBoolean("voice_providers_removed_v1", false)) {

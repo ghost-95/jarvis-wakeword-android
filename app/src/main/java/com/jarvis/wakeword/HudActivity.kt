@@ -1387,6 +1387,14 @@ class HudActivity : Activity() {
     private fun skillsScreen() {
         subtitle.text = "SKILLS · 10 NEW ABILITIES"
         add(card("Tap a card", "Cards ending in … fill the bar below; finish the line and press send.", "spark"), 4)
+        add(card("Learn a new skill…", "JARVIS writes it, tests it and asks before installing", "spark", HudDesign.PURPLE) {
+            fill("learn a skill that ")
+        }, 10)
+        SkillFactory.installed(this).forEach { skill ->
+            add(card(skill.optString("trigger"), skill.optString("description"), accent = HudDesign.PURPLE) {
+                fill(skill.optString("trigger") + " ")
+            }, 10)
+        }
         add(row(card("Track a stock…", "New SEC filing alerts") { fill("track stock ") },
             card("Track a topic…", "New headline alerts", accent = HudDesign.BLUE) { fill("track topic ") }), 10)
         add(row(card("Library (${Skills.libraryCount(this)})", "Show saved documents", accent = HudDesign.PURPLE) { command("my library") },

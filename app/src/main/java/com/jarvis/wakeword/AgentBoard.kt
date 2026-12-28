@@ -37,7 +37,7 @@ object AgentBoard {
             (if (result.isEmpty()) "" else ". Result: $result")
     }.getOrNull()
 
-    private val names get() = (Agents.all.map { it.name.lowercase() } + listOf("builder", "autopilot", "sentinel", "coder", "scout"))
+    private val names get() = (Agents.all.map { it.name.lowercase() } + listOf("factory", "builder", "autopilot", "sentinel", "coder", "scout"))
         .distinct().joinToString("|") { Regex.escape(it) }
 
     private val ask get() = Regex(

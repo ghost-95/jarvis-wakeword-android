@@ -145,8 +145,13 @@ class WakeWordService : Service() {
         }
     }
 
+    private var stopWatching: (() -> Unit)? = null
+    private var awake: android.os.PowerManager.WakeLock? = null
+
     override fun onCreate() {
         super.onCreate()
+        Guardian.running = true
+        SkillFactory.attach(this)
 
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(
@@ -158,6 +163,13 @@ class WakeWordService : Service() {
             )
 
         main.postDelayed(watchdog, 5000)
+        stopWatching = Guardian.watch(this) { words ->
+            main.post { if (!talking && !destroyed) Providers.speak(this, words, {}, {}) }
+        }
+        // Keeps listening with the screen off
+        awake = getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jarvis:listen")
+            .apply { acquire() }
         VoskSpeech.warm(this, Brain.prefs(this).getString("lang", "English") ?: "English")
 
         tts = TextToSpeech(this) { status ->
@@ -223,6 +235,9 @@ class WakeWordService : Service() {
                     .setDebounceMs(2000L)
                     .build()
             }
+
+            // Only "Turn off" ends the listening for good
+            Guardian.want(this, intent?.action != ACTION_STOP)
 
             when (intent?.action) {
                 ACTION_STOP -> stopVoiceSession()
@@ -892,6 +907,9 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         destroyed = true
         talking = false
+        Guardian.running = false
+        stopWatching?.invoke()
+        awake?.let { if (it.isHeld) it.release() }
         voskSession?.cancel()
         voskSession = null
         turn++

@@ -286,7 +286,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                AppBuilder.handle(context, message) ?: Scouts.handle(context, message) ?: Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
+                SkillFactory.handle(context, message) ?: AppBuilder.handle(context, message) ?: Scouts.handle(context, message) ?: Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
