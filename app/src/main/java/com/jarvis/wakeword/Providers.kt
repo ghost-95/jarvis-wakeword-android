@@ -129,92 +129,124 @@ object Providers {
                 "Accept" to "audio/mpeg",
                 "model" to model
             ),
-            body
+            body,
+            10000
         )
+    }
+
+    /** Fish is skipped for a while after it fails, so a bad key does not slow every answer. */
+    @Volatile
+    private var fishBlockedUntil = 0L
+
+    private fun chunks(text: String): List<String> {
+        val parts = mutableListOf<String>()
+        var part = ""
+        for (sentence in text.take(3000).split(Regex("(?<=[.!?\u0964])\\s+|\\n+"))) {
+            if (sentence.isBlank()) continue
+            // The first part is one sentence, so speech starts quickly
+            val limit = if (parts.isEmpty()) 0 else 400
+            if (part.isNotEmpty() && part.length + sentence.length > limit) {
+                parts.add(part)
+                part = sentence
+            } else part = if (part.isEmpty()) sentence else "$part $sentence"
+        }
+        if (part.isNotEmpty()) parts.add(part)
+        return parts
     }
 
     fun speak(context: Context, text: String, done: () -> Unit, failed: () -> Unit) {
         stop()
         val mine = ++round
         speaking = true
+        val app = context.applicationContext
+        val parts = chunks(text)
 
-        if (Vault.get(context, "fish").isBlank()) {
-            phoneSpeak(context.applicationContext, text, mine, done, failed)
+        if (Vault.get(app, "fish").isBlank() || parts.isEmpty() || System.currentTimeMillis() < fishBlockedUntil) {
+            phoneSpeak(app, text, mine, done, failed)
             return
         }
 
-        Thread {
-            val file = File(context.cacheDir, "jarvis-fish-$mine.mp3")
-            try {
-                val audio = fishAudio(context, text)
+        // Each part is fetched while the one before it is playing
+        val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val files = parts.mapIndexed { index, part ->
+            pool.submit(java.util.concurrent.Callable<File?> {
+                if (mine != round) return@Callable null
+                val audio = fishAudio(app, part)
                 check(audio.isNotEmpty()) { "Fish Audio returned empty audio." }
-                file.writeBytes(audio)
+                File(app.cacheDir, "jarvis-fish-$mine-$index.mp3").apply { writeBytes(audio) }
+            })
+        }
+        pool.shutdown()
 
+        fun playFrom(index: Int) {
+            if (mine != round) return
+            if (index >= parts.size) {
+                speaking = false
+                done()
+                return
+            }
+            val rest = parts.drop(index).joinToString(" ")
+            Thread {
+                val result = runCatching { files[index].get() }
                 main.post {
                     if (mine != round) {
-                        file.delete()
+                        result.getOrNull()?.delete()
                         return@post
                     }
-
+                    val file = result.getOrNull()
+                    fun giveUp(why: String) {
+                        voiceError = why
+                        phoneSpeak(app, rest, mine, done, failed)
+                    }
+                    if (file == null) {
+                        val why = result.exceptionOrNull()?.cause?.message.orEmpty()
+                        val refused = Regex("error 40[123]").containsMatchIn(why)
+                        fishBlockedUntil = System.currentTimeMillis() + if (refused) 600_000L else 60_000L
+                        giveUp("Fish Audio unavailable: ${why.take(120)}")
+                        return@post
+                    }
                     try {
                         onlineFile = file
                         val mp = MediaPlayer()
                         onlinePlayer = mp
-
-                        mp.setOnPreparedListener {
-                            if (mine == round) {
-                                voiceError = ""
-                                lastVoice = "Fish Audio"
-                                it.start()
-                            } else {
-                                runCatching { it.release() }
-                                file.delete()
-                            }
-                        }
-
+                        mp.setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        val volume = Brain.speechVolume(app)
+                        mp.setVolume(volume, volume)
                         mp.setOnCompletionListener {
                             if (mine == round) {
                                 onlinePlayer = null
                                 onlineFile = null
                                 runCatching { it.release() }
                                 file.delete()
-                                speaking = false
-                                done()
+                                playFrom(index + 1)
                             }
                         }
-
                         mp.setOnErrorListener { player, _, _ ->
                             runCatching { player.release() }
                             onlinePlayer = null
-                            onlineFile = null
                             file.delete()
-                            if (mine == round) {
-                                voiceError = "Fish Audio playback failed; using Android voice."
-                                phoneSpeak(context.applicationContext, text, mine, done, failed)
-                            }
+                            if (mine == round) giveUp("Fish Audio playback failed; using Android voice.")
                             true
                         }
-
                         mp.setDataSource(file.absolutePath)
-                        mp.prepareAsync()
+                        mp.prepare()
+                        mp.start()
+                        voiceError = ""
+                        lastVoice = "Fish Audio"
                     } catch (e: Exception) {
                         onlinePlayer = null
-                        onlineFile = null
                         file.delete()
-                        voiceError = "Fish Audio playback failed: ${e.message?.take(100)}"
-                        phoneSpeak(context.applicationContext, text, mine, done, failed)
+                        giveUp("Fish Audio playback failed: ${e.message?.take(100)}")
                     }
                 }
-            } catch (e: Exception) {
-                file.delete()
-                main.post {
-                    if (mine == round) {
-                        voiceError = "Fish Audio unavailable: ${e.message?.take(120)}"
-                        phoneSpeak(context.applicationContext, text, mine, done, failed)
-                    }
-                }
-            }
-        }.start()
+            }.start()
+        }
+        playFrom(0)
     }
 
     private var phone: TextToSpeech? = null
@@ -283,6 +315,7 @@ object Providers {
 
     /** Plays a test line and says what happened at each step. */
     fun diagnose(context: Context, report: (String) -> Unit) {
+        fishBlockedUntil = 0L
         val app = context.applicationContext
         val audio = app.getSystemService(android.media.AudioManager::class.java)
         val volume = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
@@ -432,6 +465,7 @@ object Providers {
             } else {
                 "Android TTS is active. Add a Fish Audio key to enable cloud voice."
             }
+            "github" -> AppBuilder.check(context)
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."

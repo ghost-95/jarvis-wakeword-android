@@ -36,7 +36,7 @@ class KeysActivity : Activity() {
             page.addView(HudDesign.section(this, title))
             page.addView(HudDesign.text(this, note, 12f, HudDesign.MUTED))
             fields.forEach { (name, label) ->
-                val secret = !name.endsWith("_voice") && !name.endsWith("_model")
+                val secret = !name.endsWith("_voice") && !name.endsWith("_model") && !name.endsWith("_repo")
                 val box = EditText(this).apply {
                     hint = if (Vault.has(context, name)) "$label: saved (type to replace)" else label
                     setSingleLine(true)
@@ -112,6 +112,10 @@ class KeysActivity : Activity() {
             "finnhub" to "Finnhub key", "alpha" to "Alpha Vantage key")
         section("Automation", "A webhook address from Make, n8n or Zapier. Test sends one message to it.", "hook",
             "webhook" to "https://…")
+
+        section("App builder: GitHub",
+            "Make an empty repository with a README, only for built apps. Create a fine-grained token for that one repository: Contents and Workflows read and write, Actions read.",
+            "github", "github_repo" to "Repository, like name/jarvis-apps", "github_token" to "GitHub token")
 
         page.addView(HudDesign.action(this, "SAVE KEYS", HudDesign.CYAN) {
             save()

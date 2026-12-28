@@ -158,6 +158,7 @@ class WakeWordService : Service() {
             )
 
         main.postDelayed(watchdog, 5000)
+        VoskSpeech.warm(this, Brain.prefs(this).getString("lang", "English") ?: "English")
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -357,10 +358,17 @@ class WakeWordService : Service() {
         tts?.stop()
         Providers.stop()
 
-        sendStatus(STATE_SPEAKING, "Yes?")
-        say("Yes?") {
-            listen()
+        // A short beep instead of a spoken "Yes?", so listening starts at once
+        runCatching {
+            val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70)
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+            main.postDelayed({ tone.release() }, 400)
         }
+        sendStatus(STATE_LISTENING, "Listening…")
+        val started = turn
+        main.postDelayed({
+            if (!destroyed && talking && turn == started) listen()
+        }, 180)
     }
 
     private fun interruptAndListen() {

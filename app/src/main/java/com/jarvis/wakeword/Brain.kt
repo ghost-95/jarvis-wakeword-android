@@ -198,8 +198,20 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
     }
 
     /** Call from a background thread. Returns the text to speak. */
-    @Synchronized
     fun reply(context: Context, said: String, file: Attachment? = null): String {
+        // Answered outside the lock, so it works while another task is running
+        val report = if (file == null) AgentBoard.answer(context, said) else null
+        if (report != null) {
+            load(context)
+            show("YOU: $said")
+            show("JARVIS: $report")
+            return report
+        }
+        return work(context, said, file)
+    }
+
+    @Synchronized
+    private fun work(context: Context, said: String, file: Attachment?): String {
         load(context)
         if (file == null && said.trim().trimEnd('.').equals("clear chat", true)) {
             clearChat()
@@ -208,6 +220,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         }
         val label = if (file == null) said else "$said\n📎 ${file.name}"
         show("YOU: $label")
+        AgentBoard.set(context, "CORE", said, true)
         followUp = if (file == null) recall(said) else null
         if (file != null) keepFile(file)
         val (called, message) = if (file == null) Agents.route(said) else null to said
@@ -273,7 +286,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             ).containsMatchIn(message)
             // Checked first so "find my location" is not sent to web search
             val growth = if (file == null) {
-                Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
+                AppBuilder.handle(context, message) ?: Scouts.handle(context, message) ?: Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
@@ -594,6 +607,8 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         val tidy = tidy(answer)
         lastAnswers[agent.name] = tidy
         val owner = agent.name
+        if (owner != "CORE") AgentBoard.clear(context, "CORE")
+        AgentBoard.set(context, owner, said, false, tidy)
         history.add(Triple("user", label, owner))
         history.add(Triple("model", tidy, owner))
         while (history.size > 40) history.removeAt(0)
@@ -637,14 +652,15 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
     }
 
     /** One model request with no chat history, used by autonomous missions. */
-    fun think(context: Context, prompt: String): String {
+    fun think(context: Context, prompt: String, strong: Boolean = false): String {
         val system = "You are a careful worker inside J.A.R.V.I.S. Reply in plain text. Never claim an action you did not do."
         if (Offline.active(context)) {
             val answer = Offline.ask(context, system, prompt)
             check(!answer.startsWith("The offline model failed")) { answer }
             return answer
         }
-        if (Providers.brainReady(context)) {
+        // Long code goes to Gemini first when there is a key for it
+        if (Providers.brainReady(context) && !(strong && !prefs(context).getString("gemini", "").isNullOrBlank())) {
             // Gemini takes over if this service fails
             runCatching { return Providers.chat(context, system, listOf("user" to prompt)) }
         }

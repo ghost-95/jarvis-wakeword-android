@@ -26,7 +26,7 @@ object VoskSpeech {
     private const val TAG = "JARVIS-Vosk"
     private const val RATE = 16000
     private const val MAX_SECONDS = 25
-    private const val SILENCE_MS = 950
+    private const val SILENCE_MS = 700
     private const val RMS_THRESHOLD = 380.0
 
     private val main = Handler(Looper.getMainLooper())
@@ -228,6 +228,15 @@ object VoskSpeech {
         }
     }
 
+    /** Loads an installed model early, so the first question is not kept waiting. */
+    fun warm(context: Context, language: String) {
+        val app = context.applicationContext
+        if (!isModelInstalled(app, language)) return
+        Thread {
+            runCatching { loadModel(downloadModel(app, modelFor(language), {}).absolutePath) }
+        }.start()
+    }
+
     fun start(
         context: Context,
         language: String,
@@ -346,6 +355,8 @@ object VoskSpeech {
                     }
 
                     if (speechDetected && silence >= SILENCE_MS) break
+                    // Nobody spoke: do not hold the microphone for the full limit
+                    if (!speechDetected && elapsed >= 8000) break
                 }
 
                 if (cancelled.get()) return@Thread
