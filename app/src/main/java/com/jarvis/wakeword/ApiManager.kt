@@ -31,7 +31,7 @@ object ApiManager {
         ApiProvider("OpenRouter", ApiCategory.AI, listOf("openrouter")),
         ApiProvider("Tavily", ApiCategory.SEARCH, emptyList(), true, "tavily"),
         ApiProvider("ElevenLabs", ApiCategory.VOICE, listOf("eleven")),
-        ApiProvider("Whisper", ApiCategory.SPEECH, listOf("openai"), true),
+        ApiProvider("Vosk Offline", ApiCategory.SPEECH, emptyList(), true),
         ApiProvider("Cloudflare Workers AI", ApiCategory.IMAGES,
             listOf("cf_account", "cf_token")),
         ApiProvider("Finnhub", ApiCategory.FINANCE, listOf("finnhub")),
@@ -41,6 +41,7 @@ object ApiManager {
 
     fun isConfigured(context: Context, provider: ApiProvider): Boolean {
         if (!provider.integrated) return false
+        if (provider.name == "Vosk Offline") return true
 
         provider.preferenceName?.let { name ->
             return !Brain.prefs(context).getString(name, "").isNullOrBlank()

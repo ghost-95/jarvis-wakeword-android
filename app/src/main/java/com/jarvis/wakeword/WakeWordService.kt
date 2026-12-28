@@ -74,8 +74,8 @@ class WakeWordService : Service() {
     private var recognitionGeneration = 0
     private var recognitionRetry = 0
     private var recognitionStartPending = false
-    private var whisperSession: WhisperSpeech.Session? = null
-    private var whisperFailedThisSession = false
+    private var voskSession: VoskSpeech.Session? = null
+    private var voskFailedThisSession = false
 
     private var lastRecognitionError = 0
     private var noted = ""
@@ -341,7 +341,7 @@ class WakeWordService : Service() {
         misses = 0
         recognitionRetry = 0
         useOnDevice = false
-        whisperFailedThisSession = false
+        voskFailedThisSession = false
         turn++
         bargeIn.stop()
 
@@ -456,8 +456,8 @@ class WakeWordService : Service() {
 
 
     private fun destroyRecognizer() {
-        whisperSession?.cancel()
-        whisperSession = null
+        voskSession?.cancel()
+        voskSession = null
         recognitionGeneration++
         recognitionStartPending = false
 
@@ -474,29 +474,37 @@ class WakeWordService : Service() {
     private fun listen() {
         if (destroyed || !talking) return
 
-        val key = Vault.get(this, "openai")
-        if (key.isBlank() || whisperFailedThisSession) {
+        if (voskFailedThisSession) {
             listenAndroid()
             return
         }
 
-        whisperSession?.cancel()
+        voskSession?.cancel()
         lastPartial = ""
-        sendStatus(STATE_LISTENING, "Listening with Whisper…")
 
-        val language = Brain.prefs(this).getString("lang", "").orEmpty()
+        val language = Brain.prefs(this)
+            .getString("lang", "English") ?: "English"
 
-        whisperSession = WhisperSpeech.start(
+        sendStatus(STATE_LISTENING, "Starting offline speech recognition…")
+
+        voskSession = VoskSpeech.start(
             this,
-            key,
             language,
+            { message ->
+                if (!destroyed && talking) {
+                    sendStatus(STATE_LISTENING, message)
+                }
+            },
             { words ->
                 main.post {
                     if (destroyed || !talking) return@post
-                    whisperSession = null
+                    voskSession = null
                     recognitionRetry = 0
-                    if (words.isBlank()) missed() else {
-                        note("Whisper heard: ${words.take(80)}")
+
+                    if (words.isBlank()) {
+                        missed()
+                    } else {
+                        note("Vosk heard: ${words.take(80)}")
                         heard(words)
                     }
                 }
@@ -504,14 +512,18 @@ class WakeWordService : Service() {
             { message ->
                 main.post {
                     if (destroyed || !talking) return@post
-                    whisperSession = null
-                    whisperFailedThisSession = true
-                    note("Whisper unavailable; switching to Android recognition.")
+
+                    voskSession = null
+                    voskFailedThisSession = true
+
+                    note("Offline recognition unavailable; switching to Android speech.")
+                    Log.w(TAG, "Vosk fallback: $message")
+
                     sendStatus(
                         STATE_LISTENING,
-                        "Whisper unavailable. Switching to phone speech recognition…"
+                        "Switching to phone speech recognition…"
                     )
-                    Log.w(TAG, "Whisper fallback: $message")
+
                     listenAndroid()
                 }
             }
@@ -872,6 +884,8 @@ class WakeWordService : Service() {
     override fun onDestroy() {
         destroyed = true
         talking = false
+        voskSession?.cancel()
+        voskSession = null
         turn++
         quietOthers(false)
 

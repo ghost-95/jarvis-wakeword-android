@@ -39,6 +39,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.alphacephei:vosk-android:0.3.75")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.google.zxing:core:3.5.3")
