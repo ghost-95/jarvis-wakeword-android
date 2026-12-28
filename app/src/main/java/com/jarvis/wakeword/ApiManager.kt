@@ -95,8 +95,8 @@ object ApiManager {
         }
 
     /**
-     * Central AI routing.
-     * Keeps the existing provider preference and Gemini fallback behavior.
+     * Task-aware routing with automatic failover.
+     * Explicit provider selection is respected as the first choice.
      */
     fun routeChat(
         context: Context,
@@ -105,44 +105,75 @@ object ApiManager {
         turns: List<Pair<String, String>>,
         geminiFallback: () -> String
     ): String {
-        when (selected) {
-            "groq" -> return runCatching {
-                Providers.groqChat(context, "You are JARVIS. Be accurate and concise.", turns)
-            }.getOrElse { geminiFallback() }
+        val prefs = Brain.prefs(context)
+        val geminiReady = !prefs.getString("gemini", "").isNullOrBlank()
+        val groqReady = Providers.groqReady(context)
+        val openRouterReady = Providers.brainReady(context)
 
-            "openrouter" -> return runCatching {
-                Providers.chat(context, "You are JARVIS. Be accurate and concise.", turns)
-            }.getOrElse { geminiFallback() }
+        val prompt = turns.lastOrNull()?.second.orEmpty().lowercase()
+        val complexTask = !quick && (
+            prompt.length > 600 ||
+            Regex(
+                "\\b(code|coding|debug|program|developer|architecture|plan|planning|" +
+                "analyze|analysis|compare|research|design|build|implement|explain in detail|" +
+                "step by step|solve)\\b"
+            ).containsMatchIn(prompt)
+        )
 
-            "gemini" -> return geminiFallback()
+        val automaticOrder = when {
+            quick -> listOf("groq", "gemini", "openrouter")
+            complexTask -> listOf("openrouter", "gemini", "groq")
+            else -> listOf("gemini", "groq", "openrouter")
         }
 
-        if (quick && Providers.groqReady(context)) {
-            runCatching {
-                return Providers.groqChat(
-                    context, "You are JARVIS. Be accurate and concise.", turns
-                )
+        val requestedOrder = when (selected) {
+            "gemini" -> listOf("gemini", "groq", "openrouter")
+            "groq" -> listOf("groq", "gemini", "openrouter")
+            "openrouter" -> listOf("openrouter", "gemini", "groq")
+            else -> automaticOrder
+        }
+
+        val available = requestedOrder.distinct().filter { provider ->
+            when (provider) {
+                "gemini" -> geminiReady
+                "groq" -> groqReady
+                "openrouter" -> openRouterReady
+                else -> false
             }
         }
 
-        runCatching { return geminiFallback() }
+        val failures = mutableListOf<String>()
 
-        if (Providers.groqReady(context)) {
-            runCatching {
-                return Providers.groqChat(
-                    context, "You are JARVIS. Be accurate and concise.", turns
-                )
+        for (provider in available) {
+            try {
+                val answer = when (provider) {
+                    "gemini" -> geminiFallback()
+                    "groq" -> Providers.groqChat(
+                        context,
+                        "You are JARVIS. Be accurate, helpful and concise.",
+                        turns
+                    )
+                    "openrouter" -> Providers.chat(
+                        context,
+                        "You are JARVIS. Be accurate, helpful and concise.",
+                        turns
+                    )
+                    else -> continue
+                }
+
+                if (answer.isNotBlank()) return answer
+                failures += "$provider returned an empty response."
+            } catch (e: Exception) {
+                failures += "$provider: ${e.message?.take(100) ?: "request failed"}"
             }
         }
 
-        if (Providers.brainReady(context)) {
-            runCatching {
-                return Providers.chat(
-                    context, "You are JARVIS. Be accurate and concise.", turns
-                )
-            }
-        }
+        // Preserve the existing Gemini error message when no provider is configured.
+        if (available.isEmpty()) return geminiFallback()
 
-        return geminiFallback()
+        throw IllegalStateException(
+            "All configured AI providers failed. " +
+            failures.joinToString(" | ").take(350)
+        )
     }
 }
