@@ -121,7 +121,7 @@ object Attach {
             mime,
             null,
             detail,
-            null,
+            staged.absolutePath,
             stored.size
         )
     }

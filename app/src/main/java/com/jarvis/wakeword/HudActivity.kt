@@ -67,15 +67,60 @@ class HudActivity : Activity() {
     private var feedError = ""
     private var feedFailed = ""
 
-    private var attachment: Attachment? = null
+    private val attachments = mutableListOf<Attachment>()
     private var photo: android.net.Uri? = null
     private var describeNext = false
     private lateinit var fileChip: TextView
 
     private fun attach(file: Attachment?) {
-        attachment = file
-        fileChip.text = if (file == null) "" else "📎 ${file.name}   ✕"
-        fileChip.visibility = if (file == null) View.GONE else View.VISIBLE
+        attachments.clear()
+        if (file != null) attachments.add(file)
+        updateAttachmentChip()
+    }
+
+    private fun attachBatch(files: List<Attachment>) {
+        attachments.clear()
+        attachments.addAll(files.take(20))
+        updateAttachmentChip()
+    }
+
+    private fun updateAttachmentChip() {
+        val count = attachments.size
+        fileChip.text = when {
+            count == 0 -> ""
+            count == 1 -> "📎 ${attachments.first().name}   ·   tap to remove"
+            else -> "📎 $count files attached   ·   tap to remove"
+        }
+        fileChip.visibility = if (count == 0) View.GONE else View.VISIBLE
+    }
+
+    private fun attachUris(uris: List<android.net.Uri>) {
+        val selected = uris.distinct().take(20)
+        if (selected.isEmpty()) return
+
+        fileChip.text = "Preparing ${selected.size} file(s)…"
+        fileChip.visibility = View.VISIBLE
+
+        Thread {
+            val result = runCatching {
+                selected.map { Attach.read(applicationContext, it) }
+            }
+            main.post {
+                if (isDestroyed) return@post
+                result.onSuccess { ready ->
+                    attachBatch(ready)
+                    open("CHAT")
+                    if (ready.size == 1 && describeNext) {
+                        describeNext = false
+                        input.setText("Describe this photo and identify any recognisable location or landmarks.")
+                        submit()
+                    }
+                }.onFailure {
+                    attach(null)
+                    show("Attachment failed", it.message ?: "Could not read the selected files.")
+                }
+            }
+        }.start()
     }
 
     private fun attachFrom(uri: android.net.Uri) {
@@ -98,7 +143,7 @@ class HudActivity : Activity() {
     }
 
     private fun addMenu() {
-        val items = arrayOf("Take a photo", "Choose a file", "Share a folder", "Add offline brain model", "Import memories")
+        val items = arrayOf("Take a photo", "Choose up to 20 files", "Share a folder", "Add offline brain model", "Import memories")
         AlertDialog.Builder(this).setItems(items) { _, choice ->
             perform(listOf("@camera", "@file", "@folder", "@model", "@memories")[choice])
         }.show()
@@ -110,7 +155,9 @@ class HudActivity : Activity() {
     }
 
     private fun documents() = Intent(Intent.ACTION_OPEN_DOCUMENT)
-        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
 
     private fun takePhoto() {
         if (Build.VERSION.SDK_INT < 29) return show("Camera", "The camera needs Android 10 or later.").let { }
@@ -182,10 +229,23 @@ class HudActivity : Activity() {
             }
             return
         }
-        val file = data?.data ?: return
         if (resultCode != RESULT_OK) return
+
+        if (requestCode == 3) {
+            val selected = mutableListOf<android.net.Uri>()
+            data?.clipData?.let { clip ->
+                for (i in 0 until minOf(clip.itemCount, 20)) {
+                    clip.getItemAt(i).uri?.let { selected.add(it) }
+                }
+            }
+            if (selected.isEmpty()) data?.data?.let { selected.add(it) }
+            if (selected.isEmpty()) return
+            attachUris(selected)
+            return
+        }
+
+        val file = data?.data ?: return
         when (requestCode) {
-            3 -> attachFrom(file)
             5 -> {
                 contentResolver.takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 Brain.prefs(this).edit().putString("folder", file.toString()).apply()
@@ -327,15 +387,20 @@ class HudActivity : Activity() {
 
     private fun submit() {
         val words = input.text.toString().trim()
-        val file = attachment
-        if (words.isEmpty() && file == null) return
+        val selectedFiles = attachments.toList()
+        if (words.isEmpty() && selectedFiles.isEmpty()) return
         if (busy) return
         input.setText("")
-        if (file != null) {
+        if (selectedFiles.isNotEmpty()) {
             attach(null)
             if (tab != "CHAT") open("CHAT")
-            command(words.ifEmpty { "Describe this file." }) {
-                Brain.reply(applicationContext, words.ifEmpty { "Describe this file." }, file)
+            val question = words.ifEmpty { "Analyse the attached files and explain the important information." }
+            command(question) {
+                if (selectedFiles.size == 1) {
+                    Brain.reply(applicationContext, question, selectedFiles.first())
+                } else {
+                    Brain.replyFiles(applicationContext, question, selectedFiles)
+                }
             }
             return
         }
@@ -574,14 +639,84 @@ class HudActivity : Activity() {
     }
 
     private fun menu(anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        TABS.forEach { popup.menu.add(NAMES[it] ?: it) }
-        popup.setOnMenuItemClickListener { item ->
-            val name = item.title.toString()
-            open(TABS.firstOrNull { (NAMES[it] ?: it) == name } ?: "HOME")
-            true
+        val dialog = android.app.Dialog(this)
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(argb("#B9000812"))
+            setOnClickListener { dialog.dismiss() }
         }
-        popup.show()
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = shape("#091522", "#31516A", 0)
+            setPadding(u(19), u(24), u(15), u(18))
+            elevation = u(18).toFloat()
+            setOnClickListener { }
+        }
+
+        panel.addView(text("J.A.R.V.I.S.", 22f, "#8FE9FF", true).apply {
+            typeface = resources.getFont(R.font.orbitron)
+        })
+        panel.addView(text("PERSONAL INTELLIGENCE SYSTEM", 9.5f, "#819CB2").apply {
+            setPadding(0, u(7), 0, u(18))
+        })
+        panel.addView(View(this).apply {
+            setBackgroundColor(argb("#29465D"))
+        }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
+
+        GROUPS.forEach { (groupName, pages) ->
+            panel.addView(text(groupName, 10f, "#5BCBEF", true).apply {
+                setPadding(u(5), u(19), 0, u(8))
+            })
+            pages.forEach { page ->
+                val selected = page == tab
+                val label = NAMES[page] ?: page
+                val item = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = if (selected)
+                        shape("#12364B", "#4FD8FF", 10)
+                    else
+                        shape("#0D1B2A", "#172C3D", 10)
+                    setPadding(u(12), u(12), u(10), u(12))
+                    addView(text(
+                        if (selected) "●" else "○", 11f,
+                        if (selected) "#7DE8FF" else "#66849B"
+                    ))
+                    addView(text(label, 12.5f,
+                        if (selected) "#E1F8FF" else "#C2D3E1", selected),
+                        LinearLayout.LayoutParams(0, -2, 1f).apply {
+                            marginStart = u(12)
+                        })
+                    setOnClickListener {
+                        dialog.dismiss()
+                        open(page)
+                    }
+                }
+                panel.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = u(6)
+                })
+            }
+        }
+
+        panel.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        panel.addView(text("SYSTEM STATUS", 9.5f, "#5BCBEF", true))
+        panel.addView(text(
+            if (busy) "● PROCESSING REQUEST" else "● READY",
+            11f, if (busy) "#E7B75B" else "#65D9A8", true
+        ).apply { setPadding(u(4), u(8), 0, u(5)) })
+
+        overlay.addView(panel, FrameLayout.LayoutParams(
+            minOf((resources.displayMetrics.widthPixels * 0.84f).toInt(), u(360)),
+            -1, Gravity.START
+        ))
+
+        dialog.setContentView(overlay)
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            setLayout(-1, -1)
+            setGravity(Gravity.START)
+        }
+        dialog.show()
+        dialog.window?.setLayout(-1, -1)
     }
 
     private fun drawTabs(missions: List<JSONObject>) {
@@ -936,31 +1071,180 @@ class HudActivity : Activity() {
             "Sports news" to { command("latest $chosen news today") })
     }
 
-    /** The full card of one match. It keeps refreshing while the match is live. */
+    /** Full-screen match centre. Live games refresh automatically. */
     private fun scorecard(game: Feeds.Match) {
-        val view = text("Loading the scorecard…", 13f).apply {
-            typeface = Typeface.MONOSPACE
-            setPadding(u(22), u(16), u(22), u(16))
-            setTextColor(argb(HudDesign.WHITE))
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(argb("#091725"), argb("#060D18"))
+            )
+            setPadding(u(15), u(12), u(15), u(12))
         }
-        val box = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(game.title)
-            .setView(ScrollView(this).apply { addView(view) })
-            .setPositiveButton("Close", null)
-            .setNeutralButton("Open on ESPN") { _, _ -> web(game.link.ifEmpty { "https://www.espn.in" }) }
-            .show()
-        fun load() {
+
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text("MATCH CENTRE", 11f, "#6CDCF8", true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text("✕", 22f, "#D4E5F1").apply {
+                gravity = Gravity.CENTER
+                setPadding(u(12), u(6), u(8), u(6))
+                setOnClickListener { dialog.dismiss() }
+            })
+        }
+        root.addView(header)
+
+        root.addView(text(game.title, 19f, "#E9F6FF", true).apply {
+            setPadding(u(2), u(15), u(2), u(8))
+        })
+
+        val status = text(
+            game.state.ifBlank { "MATCH DETAILS" }.uppercase(),
+            10.5f, if (game.state.startsWith("LIVE")) "#5CE5A5" else "#91AFC4", true
+        ).apply {
+            background = shape("#102A3C", "#28536D", 8)
+            setPadding(u(11), u(8), u(11), u(8))
+        }
+        root.addView(status)
+
+        val scoreHero = column(
+            text("CURRENT SCORE", 9.5f, "#82A6BC", true),
+            text(game.score.ifBlank { "Score not published yet" }, 17f, "#F0FAFF", true)
+        ).apply {
+            background = glowing("#10263A", "#287CA0", 14)
+            setPadding(u(16), u(15), u(16), u(15))
+        }
+        root.addView(scoreHero, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = u(12)
+            bottomMargin = u(12)
+        })
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, u(4), 0, u(16))
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(content)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val actions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text("REFRESH", 11f, "#83E4FF", true).apply {
+                gravity = Gravity.CENTER
+                background = shape("#102C40", "#32728E", 9)
+                setPadding(u(15), u(12), u(15), u(12))
+                setOnClickListener { loadScorecard() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text("OPEN ESPN ↗", 11f, "#83E4FF", true).apply {
+                gravity = Gravity.CENTER
+                background = shape("#102C40", "#32728E", 9)
+                setPadding(u(15), u(12), u(15), u(12))
+                setOnClickListener {
+                    web(game.link.ifEmpty { "https://www.espn.in" })
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = u(8)
+            })
+        }
+        root.addView(actions, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = u(10)
+        })
+
+        fun section(name: String, lines: List<String>) {
+            if (lines.isEmpty()) return
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = shape("#0D1E2D", "#25435A", 12)
+                setPadding(u(13), u(12), u(13), u(12))
+            }
+            card.addView(text(name, 10.5f, "#63D9F5", true).apply {
+                setPadding(0, 0, 0, u(8))
+            })
+            lines.forEach { line ->
+                card.addView(text(line, 12f, "#D0E0EB").apply {
+                    typeface = Typeface.create(
+                        if (line.length > 26) "sans-serif" else "sans-serif-medium",
+                        Typeface.NORMAL
+                    )
+                    setPadding(0, u(5), 0, u(5))
+                    setTextIsSelectable(true)
+                })
+            }
+            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = u(9)
+            })
+        }
+
+        var refreshTask: Runnable? = null
+
+        fun loadScorecard() {
+            content.removeAllViews()
+            section("MATCH DATA", listOf("Fetching the latest available scorecard…"))
             Thread {
                 val result = runCatching { Feeds.scorecard(game) }
                 main.post {
-                    if (!box.isShowing || isDestroyed) return@post
-                    view.text = result.getOrElse {
-                        "Could not load the scorecard.\n${it.message.orEmpty()}\n\n${game.score}\n${game.state}"
+                    if (!dialog.isShowing || isDestroyed) return@post
+                    content.removeAllViews()
+                    val data = result.getOrElse {
+                        "The detailed scorecard is not available right now.
+${it.message.orEmpty()}
+
+${game.score}
+${game.state}"
                     }
-                    if (game.state.startsWith("LIVE")) main.postDelayed({ if (box.isShowing) load() }, 20_000)
+                    val lines = data.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                    var heading = "MATCH SUMMARY"
+                    var group = mutableListOf<String>()
+                    fun flush() {
+                        section(heading, group.toList())
+                        group.clear()
+                    }
+                    lines.forEach { line ->
+                        val isHeading = line.length in 3..65 &&
+                            line == line.uppercase() &&
+                            !line.contains(":") &&
+                            !line.startsWith("HTTP")
+                        if (isHeading) {
+                            flush()
+                            heading = line
+                        } else {
+                            group.add(line)
+                            if (group.size >= 18) flush()
+                        }
+                    }
+                    flush()
+                    if (lines.isEmpty()) section("MATCH DATA", listOf("No scorecard data was returned."))
+                    scoreHero.getChildAt(1).let { (it as? TextView)?.text =
+                        game.score.ifBlank { "Detailed statistics loaded below" }
+                    }
+                    status.text = game.state.ifBlank { "MATCH DETAILS" }.uppercase()
+                    scroll.post { scroll.scrollTo(0, 0) }
+
+                    if (game.state.startsWith("LIVE")) {
+                        refreshTask = Runnable {
+                            if (dialog.isShowing) loadScorecard()
+                        }
+                        main.postDelayed(refreshTask!!, 20000)
+                    }
                 }
             }.start()
         }
-        load()
+
+        dialog.setOnDismissListener {
+            refreshTask?.let { main.removeCallbacks(it) }
+        }
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.apply {
+            setLayout(-1, -1)
+            statusBarColor = argb("#091725")
+            navigationBarColor = argb("#060D18")
+        }
+        loadScorecard()
     }
 
     private fun vortexScreen(missions: List<JSONObject>) {
