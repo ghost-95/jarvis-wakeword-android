@@ -141,7 +141,7 @@ object Providers {
     private fun chunks(text: String): List<String> {
         val parts = mutableListOf<String>()
         var part = ""
-        for (sentence in text.take(3000).split(Regex("(?<=[.!?\u0964])\\s+|\\n+"))) {
+        for (sentence in text.take(20000).split(Regex("(?<=[.!?\u0964])\\s+|\\n+"))) {
             if (sentence.isBlank()) continue
             // The first part is one sentence, so speech starts quickly
             val limit = if (parts.isEmpty()) 0 else 400
@@ -289,7 +289,13 @@ object Providers {
                     }
                 }
             })
-            if (engine.speak(text.take(3000), TextToSpeech.QUEUE_FLUSH, Brain.speechParams(app), id) != TextToSpeech.SUCCESS) {
+            val pieces = text.take(20000).chunked(3000)
+            pieces.dropLast(1).forEachIndexed { index, piece ->
+                engine.speak(piece, if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+                    Brain.speechParams(app), "$id-part$index")
+            }
+            val mode = if (pieces.size > 1) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+            if (engine.speak(pieces.lastOrNull().orEmpty(), mode, Brain.speechParams(app), id) != TextToSpeech.SUCCESS) {
                 speaking = false
                 failed()
             }

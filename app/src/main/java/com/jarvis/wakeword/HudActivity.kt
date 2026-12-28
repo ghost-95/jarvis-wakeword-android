@@ -557,6 +557,8 @@ class HudActivity : Activity() {
             addView(screenView, FrameLayout.LayoutParams(
                 if (resources.displayMetrics.widthPixels > contentWidth) contentWidth else -1, -1, Gravity.CENTER_HORIZONTAL))
         }
+        // The window never slides up for the keyboard, so both headers stay in place
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         // Keeps clear of the status bar, the buttons and the keyboard
         if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { view, insets ->
             val space = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
@@ -832,7 +834,7 @@ class HudActivity : Activity() {
     private fun speak(words: String, done: () -> Unit = {}) {
         // While a voice conversation is running, the voice service does the talking
         if (WakeWordService.conversing) return done()
-        val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(900)
+        val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(20000)
         Providers.speak(this, clean, { done() }, { done() })
     }
 
@@ -1079,7 +1081,10 @@ class HudActivity : Activity() {
         if (lines.isEmpty()) add(card("No messages yet", "Type below, or tap the microphone.", "chat"), 10)
         lines.forEach { line ->
             val mine = line.startsWith("YOU: ")
-            val words = line.substringBefore('\u0002').removePrefix("YOU: ").removePrefix("JARVIS: ")
+            val full = line.substringBefore('\u0002').removePrefix("YOU: ").removePrefix("JARVIS: ")
+            // Sources stay hidden until asked for
+            val words = if (mine) full else full.substringBefore("\n\nSource")
+            val sources = full.substring(words.length).trim()
             val bubble = text(words, 13.5f).apply {
                 background = shape(if (mine) "#12354A" else "#0E1D2C", if (mine) "#3C86A8" else "#27445A", 12)
                 setPadding(u(14), u(12), u(14), u(12))
@@ -1091,6 +1096,10 @@ class HudActivity : Activity() {
                 marginStart = u(if (mine) 70 else 18)
                 marginEnd = u(if (mine) 18 else 40)
             })
+            if (sources.isNotEmpty()) body.addView(text("Show sources", 11.5f, "#8FE9FF").apply {
+                setPadding(u(14), u(6), u(14), u(4))
+                setOnClickListener { show("Sources", sources) }
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(18) })
         }
         if (busy) add(text(Brain.stage.ifEmpty { "JARVIS is working…" }, 12f, "#8FA6BA"), 10)
         if (!input.hasFocus()) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
@@ -1491,6 +1500,10 @@ class HudActivity : Activity() {
             card("Activity", "Which model answered", "clock") {
                 show("Activity", Brain.activity(this).joinToString("\n\n"))
             }), 10)
+        val online = Brain.prefs(this).getBoolean("cloud_hearing", true)
+        chips((if (online) "Online hearing: on" else "Online hearing: off") to {
+            Brain.prefs(this).edit().putBoolean("cloud_hearing", !online).apply(); render()
+        })
         chips("Background check" to { command("background check") }, "Voice log" to { command("voice log") },
             "Clear chat" to { command("clear chat") })
     }

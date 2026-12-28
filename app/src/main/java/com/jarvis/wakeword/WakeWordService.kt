@@ -449,9 +449,20 @@ class WakeWordService : Service() {
     }
 
     private fun phoneVoice(text: String, id: String) {
+        val pieces = text.take(20000).chunked(3000)
+        pieces.dropLast(1).forEachIndexed { index, piece ->
+            tts?.speak(
+                piece,
+                if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+                Brain.speechParams(this).apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, Brain.speechVolume(this@WakeWordService))
+                },
+                "$id-part$index"
+            )
+        }
         val result = tts?.speak(
-            text.take(3000),
-            TextToSpeech.QUEUE_FLUSH,
+            pieces.lastOrNull().orEmpty(),
+            if (pieces.size > 1) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH,
             // Slightly quieter, so "Hey JARVIS" can be heard over the answer
             Brain.speechParams(this).apply {
                 val key = TextToSpeech.Engine.KEY_PARAM_VOLUME
@@ -496,6 +507,12 @@ class WakeWordService : Service() {
 
     private fun listen() {
         if (destroyed || !talking) return
+
+        // The online speech model hears far better than the offline one
+        if (System.currentTimeMillis() >= cloudDownUntil && CloudSpeech.ready(this)) {
+            listenCloud()
+            return
+        }
 
         if (voskFailedThisSession) {
             listenAndroid()
@@ -548,6 +565,38 @@ class WakeWordService : Service() {
                     )
 
                     listenAndroid()
+                }
+            }
+        )
+    }
+
+    private var cloudDownUntil = 0L
+
+    private fun listenCloud() {
+        voskSession?.cancel()
+        destroyRecognizer()
+        lastPartial = ""
+        sendStatus(STATE_LISTENING, "Listening…")
+        voskSession = CloudSpeech.start(
+            this,
+            { message -> if (!destroyed && talking) sendStatus(STATE_LISTENING, message) },
+            { words ->
+                if (!destroyed && talking) {
+                    voskSession = null
+                    recognitionRetry = 0
+                    if (words.isBlank()) missed() else {
+                        note("Heard: ${words.take(80)}")
+                        heard(words)
+                    }
+                }
+            },
+            { message ->
+                if (!destroyed && talking) {
+                    voskSession = null
+                    cloudDownUntil = System.currentTimeMillis() + 60_000
+                    note("Online hearing failed: ${message.take(80)}")
+                    sendStatus(STATE_LISTENING, "Online hearing failed. Please say that again.")
+                    listen()
                 }
             }
         )
