@@ -10,6 +10,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -93,6 +96,9 @@ class HudActivity : Activity() {
     private var ticker = "NVDA"
     private var voiceState = WakeWordService.STATE_STANDBY
     private var voiceText = "Say Hey JARVIS, or tap the microphone."
+    private var pendingAttachment: Attachment? = null
+    private lateinit var attachmentLabel: TextView
+    private val attachmentRequestCode = 31
 
     private val voice = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -190,18 +196,120 @@ class HudActivity : Activity() {
 
     private fun submit() {
         val words = input.text.toString().trim()
-        if (words.isEmpty()) return
+        val file = pendingAttachment
+        if (words.isEmpty() && file == null) return
         input.setText("")
+        pendingAttachment = null
+        if (::attachmentLabel.isInitialized) {
+            attachmentLabel.text = ""
+            attachmentLabel.visibility = View.GONE
+        }
+        if (file != null) {
+            val prompt = words.ifEmpty { "Describe and analyse the attached file." }
+            command(prompt) {
+                Brain.reply(applicationContext, prompt, file)
+            }
+            return
+        }
         when (tab) {
             "MISSIONS" -> { Missions.create(this, words); render() }
             "MUSIC" -> command(if (words.startsWith("play ", true)) words else "play $words")
             "SEARCH" -> command(if (words.startsWith("search ", true)) words else "search $words")
             "CODE LAB" -> command(words) {
-                Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\n$words")
-                    .lines().filterNot { it.trim().startsWith("```") }.joinToString("\n")
+                Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\\n$words")
+                    .lines().filterNot { it.trim().startsWith("```") }.joinToString("\\n")
             }
             else -> command(words)
         }
+    }
+
+    private fun chooseHudAttachment() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        try {
+            startActivityForResult(pick, attachmentRequestCode)
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(
+                this, "Could not open the file picker.", android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != attachmentRequestCode || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            data.flags.let {
+                val permission = it and Intent.FLAG_GRANT_READ_URI_PERMISSION
+                if (permission != 0) {
+                    runCatching { contentResolver.takePersistableUriPermission(uri, permission) }
+                }
+            }
+        } catch (_: Exception) {}
+
+        attachmentLabel.text = "Preparing attachment…"
+        attachmentLabel.visibility = View.VISIBLE
+        Thread {
+            val result = runCatching { readHudAttachment(uri) }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                result.onSuccess { file ->
+                    pendingAttachment = file
+                    attachmentLabel.text = "📎 ${file.name}  ·  tap to remove"
+                    attachmentLabel.visibility = View.VISIBLE
+                }.onFailure { error ->
+                    pendingAttachment = null
+                    attachmentLabel.text = ""
+                    attachmentLabel.visibility = View.GONE
+                    android.widget.Toast.makeText(
+                        this, "Attachment failed: ${error.message ?: "Unable to read file"}",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun readHudAttachment(uri: Uri): Attachment {
+        var name = "file"
+        contentResolver.query(
+            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
+        }
+
+        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+        val stored = JarvisFileVault.stage(applicationContext, uri, name)
+        val staged = stored.file
+
+        if (JarvisFileVault.isText(mime, name)) {
+            val preview = JarvisFileVault.textPreview(staged)
+            val note = if (stored.size > preview.toByteArray(Charsets.UTF_8).size) {
+                "\\n\\n[Preview only. The complete original is stored locally. AI context limits may prevent analysing the entire file.]"
+            } else ""
+            return Attachment(name, mime, null, preview + note, staged.absolutePath, stored.size)
+        }
+
+        if ((mime.startsWith("image/") || mime == "application/pdf") &&
+            stored.size <= 4L * 1024L * 1024L) {
+            val payload = Base64.encodeToString(staged.readBytes(), Base64.NO_WRAP)
+            return Attachment(name, mime, payload, null, staged.absolutePath, stored.size)
+        }
+
+        if (listOf("video/", "audio/", "image/").any { mime.startsWith(it) } ||
+            mime == "application/pdf") {
+            return Attachment(name, mime, null, null, staged.absolutePath, stored.size)
+        }
+
+        val detail = "The complete file is stored in JARVIS File Vault. " +
+            "Name: $name. Type: $mime. Size: ${stored.size} bytes. " +
+            "SHA-256: ${stored.sha256}. The current AI upload integration cannot analyse this large type of file."
+        return Attachment(name, mime, null, detail, null, stored.size)
     }
 
     private fun active(missions: List<JSONObject>) =
@@ -386,7 +494,7 @@ class HudActivity : Activity() {
             background = shape("#0E1C2C", "#2B465C", 14)
             setPadding(u(12), u(9), u(8), u(9))
             addView(IconView(context, "plus", "#6FE0FF", 0.5f, "#12304A", "#3E7C9C").apply {
-                setOnClickListener { command("open my files") }
+                setOnClickListener { chooseHudAttachment() }
             }, LinearLayout.LayoutParams(u(43), u(43)))
             addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(12); marginEnd = u(8) })
             addView(IconView(context, "mic", "#8FEBFF", 0.42f, "#1D7FA8", "#8FEBFF", glow = true).apply {
@@ -395,6 +503,15 @@ class HudActivity : Activity() {
             addView(IconView(context, "send", "#9FB8CC", 0.46f, "#1A2A3D").apply {
                 setOnClickListener { submit() }
             }, LinearLayout.LayoutParams(u(43), u(43)).apply { marginStart = u(5) })
+        }
+        attachmentLabel = text("", 12f, "#8FE9FF").apply {
+            visibility = View.GONE
+            setPadding(u(14), u(7), u(14), u(7))
+            setOnClickListener {
+                pendingAttachment = null
+                text = ""
+                visibility = View.GONE
+            }
         }
         val screenView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -407,6 +524,7 @@ class HudActivity : Activity() {
             addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
             addView(tabs)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(attachmentLabel)
             addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(8)) })
         }
         root = FrameLayout(this).apply {
