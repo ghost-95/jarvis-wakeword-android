@@ -1131,6 +1131,7 @@ class HudActivity : Activity() {
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
+        lateinit var loadScorecard: () -> Unit
         val actions = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(text("REFRESH", 11f, "#83E4FF", true).apply {
@@ -1181,7 +1182,7 @@ class HudActivity : Activity() {
 
         var refreshTask: Runnable? = null
 
-        fun loadScorecard() {
+        loadScorecard = {
             content.removeAllViews()
             section("MATCH DATA", listOf("Fetching the latest available scorecard…"))
             Thread {
@@ -1190,11 +1191,8 @@ class HudActivity : Activity() {
                     if (!dialog.isShowing || isDestroyed) return@post
                     content.removeAllViews()
                     val data = result.getOrElse {
-                        "The detailed scorecard is not available right now.
-${it.message.orEmpty()}
-
-${game.score}
-${game.state}"
+                        "The detailed scorecard is not available right now.\\n" +
+                            "${it.message.orEmpty()}\\n\\n${game.score}\\n${game.state}"
                     }
                     val lines = data.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     var heading = "MATCH SUMMARY"
