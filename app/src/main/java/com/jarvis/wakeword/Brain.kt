@@ -85,7 +85,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
     private fun keepFile(file: Attachment) {
         runCatching {
             keptFile()?.writeText(JSONObject().put("name", file.name).put("mime", file.mime)
-                .put("data", file.data).put("text", file.text).put("turns", 0).toString())
+                .put("data", file.data).put("text", file.text).put("path", file.localPath).put("turns", 0).toString())
         }
     }
 
@@ -95,13 +95,14 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         val json = JSONObject(kept.readText())
         val turns = json.optInt("turns") + 1
         kept.writeText(json.put("turns", turns).toString())
-        val named = Regex("\\b(file|pdf|image|photo|picture|pic|document|screenshot|attach\\w*|resume|bill)\\b",
+        val named = Regex("\\b(file|video|clip|audio|recording|pdf|image|photo|picture|pic|document|screenshot|attach\\w*|resume|bill)\\b",
             RegexOption.IGNORE_CASE).containsMatchIn(message)
         val pointed = turns <= 3 && Regex("\\b(it|this|that|isme|iska|usme|uska)\\b", RegexOption.IGNORE_CASE)
             .containsMatchIn(message)
         if (!named && !pointed) null
         else Attachment(json.getString("name"), json.getString("mime"),
-            json.optString("data").ifEmpty { null }, json.optString("text").ifEmpty { null })
+            json.optString("data").ifEmpty { null }, json.optString("text").ifEmpty { null },
+            json.optString("path").ifEmpty { null })
     }.getOrNull()
     var onRoute: (() -> Unit)? = null
 
@@ -859,7 +860,8 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = 10000
-            connection.readTimeout = 60000
+            // Watching a long video takes Gemini a while
+            connection.readTimeout = if (body.toString().contains("\"file_data\"")) 180000 else 60000
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty(header.first, header.second)

@@ -1034,19 +1034,24 @@ class ChatActivity : Activity() {
             )
         }
 
+        // Gemini can watch, hear and read these, so the original is uploaded when asked
+        if (listOf("video/", "audio/", "image/").any { mime.startsWith(it) } || mime == "application/pdf") {
+            return Attachment(name, mime, null, null, staged.absolutePath, stored.size)
+        }
+
         val detail =
             "The complete file is stored in JARVIS File Vault. " +
             "Name: $name. Type: $mime. Size: ${stored.size} bytes. " +
             "SHA-256: ${stored.sha256}. " +
             "The current AI upload integration cannot analyse this large " +
-            "binary file yet."
+            "type of file."
 
         return Attachment(
             name,
             mime,
             null,
             detail,
-            staged.absolutePath,
+            null,
             stored.size
         )
     }

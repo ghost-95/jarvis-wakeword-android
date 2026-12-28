@@ -52,7 +52,17 @@ object GeminiFileUpload {
             detail.take(700).ifBlank { "The provider rejected this file or format." }
     }
 
-    fun upload(
+    /** Files already sent, so a follow-up question does not upload them again. Gemini keeps them two days. */
+    private val sent = mutableMapOf<String, Pair<Long, JSONObject>>()
+
+    @Synchronized
+    fun upload(context: Context, file: File, suppliedMime: String, apiKey: String): JSONObject {
+        val id = "${file.absolutePath}|${file.length()}|${apiKey.hashCode()}"
+        sent[id]?.let { if (System.currentTimeMillis() - it.first < 40 * 3_600_000L) return it.second }
+        return send(context, file, suppliedMime, apiKey).also { sent[id] = System.currentTimeMillis() to it }
+    }
+
+    private fun send(
         context: Context,
         file: File,
         suppliedMime: String,
