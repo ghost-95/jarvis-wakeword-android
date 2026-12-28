@@ -26,9 +26,9 @@ class KeysActivity : Activity() {
         page.addView(HudDesign.heading(this, "API KEYS", "ENCRYPTED ON THIS PHONE"))
         page.addView(HudDesign.text(
             this,
-            ApiManager.summary(this),
-            11f,
-            HudDesign.MUTED
+            ApiManager.dashboard(this),
+            12f,
+            HudDesign.CYAN
         ))
 
 

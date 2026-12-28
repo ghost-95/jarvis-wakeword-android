@@ -51,6 +51,31 @@ object ApiManager {
         return provider.keyNames.all { !Vault.get(context, it).isBlank() }
     }
 
+    fun configuredCount(context: Context): Int =
+        providers.count { isConfigured(context, it) }
+
+    fun dashboard(context: Context): String = buildString {
+        val ready = configuredCount(context)
+        appendLine("CONNECTED SERVICES: $ready / ${providers.size}")
+        appendLine("")
+
+        ApiCategory.entries.forEach { category ->
+            val entries = providers.filter { it.category == category }
+            if (entries.isNotEmpty()) {
+                appendLine(category.label.uppercase())
+                entries.forEach { provider ->
+                    val status = when {
+                        !provider.integrated -> "PLANNED"
+                        isConfigured(context, provider) -> "READY"
+                        else -> "NEEDS SETUP"
+                    }
+                    appendLine("  ${provider.name}  ·  $status")
+                }
+                appendLine("")
+            }
+        }
+    }
+
     fun categorySummary(context: Context, category: ApiCategory): String {
         val entries = providers.filter { it.category == category }
         if (entries.isEmpty()) return "Not connected yet"
