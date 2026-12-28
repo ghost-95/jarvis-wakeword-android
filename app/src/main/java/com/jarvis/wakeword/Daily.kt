@@ -208,7 +208,7 @@ object Daily {
             ?: return "I could not save the QR."
         context.contentResolver.openOutputStream(uri)
             ?.use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        if (ChatActivity.visible || Settings.canDrawOverlays(context)) {
+        if (HudActivity.visible || Settings.canDrawOverlays(context)) {
             runCatching {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/png")

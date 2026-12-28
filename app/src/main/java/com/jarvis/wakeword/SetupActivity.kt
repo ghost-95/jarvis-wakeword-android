@@ -204,7 +204,7 @@ class SetupActivity : Activity() {
             .putBoolean("setup_done", true)
             .apply()
         Schedule.arm(this)
-        startActivity(Intent(this, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+        startActivity(Intent(this, HudActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
         finish()
     }
 

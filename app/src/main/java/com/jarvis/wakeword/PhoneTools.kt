@@ -84,7 +84,7 @@ object PhoneTools {
 
     private fun launch(context: Context, intent: Intent): Boolean {
         // Android blocks opening screens from the background without this permission
-        if (!ChatActivity.visible && !Settings.canDrawOverlays(context)) return false
+        if (!HudActivity.visible && !Settings.canDrawOverlays(context)) return false
         return try {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             true

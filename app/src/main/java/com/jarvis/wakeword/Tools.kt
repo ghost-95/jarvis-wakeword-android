@@ -203,7 +203,7 @@ object Tools {
     }
 
     private fun launch(context: Context, intent: Intent, reply: String): String {
-        if (!ChatActivity.visible && !Settings.canDrawOverlays(context)) return "Open JARVIS first."
+        if (!HudActivity.visible && !Settings.canDrawOverlays(context)) return "Open JARVIS first."
         return runCatching {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             Brain.handsOff = true

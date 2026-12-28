@@ -152,7 +152,7 @@ object JarvisStorageGuardian {
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
-    private fun showApproval(context: ChatActivity) {
+    private fun showApproval(context: android.app.Activity) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val queue = runCatching {
             JSONArray(prefs.getString(PENDING, "[]"))
@@ -212,7 +212,7 @@ object JarvisStorageGuardian {
         prefs.edit().putString(PENDING, queue.toString()).apply()
     }
 
-    fun onAppVisible(context: ChatActivity) {
+    fun onAppVisible(context: android.app.Activity) {
         showStorageWarning(context)
         showApproval(context)
     }

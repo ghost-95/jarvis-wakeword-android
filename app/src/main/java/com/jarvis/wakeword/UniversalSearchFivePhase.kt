@@ -60,9 +60,8 @@ class UniversalSearchFivePhase(private val context: Context) {
         SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
 
     private fun cacheTtlFor(category: Category): Long = when (category) {
-        Category.SPORTS -> 25 * 1000L   // 25s so live scores never go stale
-        Category.NEWS -> 60 * 1000L     // 60s for breaking news
-        Category.COMMODITY -> 60 * 1000L
+        // Live questions are never answered from memory
+        Category.SPORTS, Category.NEWS, Category.COMMODITY -> 0L
         else -> 5 * 60 * 1000L          // 5 min for general, music, OTT IMDb
     }
 
@@ -111,7 +110,7 @@ class UniversalSearchFivePhase(private val context: Context) {
 
         synchronized(cacheLock) {
             val hit = cache[cacheKey]
-            if (hit != null && hit.expiresAt > System.currentTimeMillis()) {
+            if (hit != null && !wantsNow(rawQuery) && hit.expiresAt > System.currentTimeMillis()) {
                 return hit.result.copy(
                     latencyMs = System.currentTimeMillis() - startMs,
                     cached = true
@@ -119,7 +118,8 @@ class UniversalSearchFivePhase(private val context: Context) {
             }
         }
 
-        val isFreshSensitive = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY
+        val isFreshSensitive = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY ||
+            wantsNow(rawQuery)
 
         var response = executeTavily(
             tavilyApiKey = tavilyApiKey,
@@ -205,7 +205,8 @@ class UniversalSearchFivePhase(private val context: Context) {
         deep: Boolean,
         freshnessDay: Boolean
     ): JSONObject {
-        val isFresh = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY
+        val isFresh = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY ||
+            wantsNow(query)
         val request = JSONObject().apply {
             put("api_key", tavilyApiKey)
             put("query", query)
@@ -234,6 +235,14 @@ class UniversalSearchFivePhase(private val context: Context) {
         if (blob.contains(todayIso) || blob.contains(todayStr.lowercase(Locale.ROOT)) || blob.contains(todayShort)) score += 6
         if (blob.contains("live score") || blob.contains("live updates") || blob.contains("live blog")) score += 5
         if (s.publishedDate != null) score += 2
+        ageHours(s.publishedDate)?.let {
+            score += when {
+                it <= 24 -> 10
+                it <= 72 -> 5
+                it > 14 * 24 -> -6
+                else -> 0
+            }
+        }
         if (s.snippet.length >= 120) score += 1
         val d = s.domain.lowercase(Locale.ROOT)
         if (category == Category.OTT && (d.contains("imdb.com") || d.contains("rottentomatoes") || d.contains("justwatch"))) score += 5
@@ -243,6 +252,19 @@ class UniversalSearchFivePhase(private val context: Context) {
         return score
     }
 
+    private fun wantsNow(raw: String) =
+        Regex("\\b(today|latest|current|currently|now|tonight|this week|recent|live|newest)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(raw)
+
+    private fun ageHours(published: String?): Long? {
+        if (published == null) return null
+        for (pattern in listOf("EEE, dd MMM yyyy HH:mm:ss zzz", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd")) {
+            val date = runCatching { SimpleDateFormat(pattern, Locale.ENGLISH).parse(published) }.getOrNull() ?: continue
+            return (System.currentTimeMillis() - date.time) / 3_600_000L
+        }
+        return null
+    }
+
     private fun buildQuery(raw: String, category: Category, todayStr: String): String {
         val q = raw.trim()
         val lower = q.lowercase(Locale.ROOT)
@@ -250,9 +272,9 @@ class UniversalSearchFivePhase(private val context: Context) {
             .any(lower::startsWith)
         val base = if (isFollowUp && !previousQuery.isNullOrBlank()) "$previousQuery; follow-up: $q" else q
         return when {
-            category == Category.SPORTS && !lower.contains("2026") && !lower.contains(todayStr.lowercase(Locale.ROOT)) ->
-                "$base live score $todayStr"
-            category == Category.NEWS && !lower.contains("2026") ->
+            category == Category.SPORTS && !lower.contains(todayStr.lowercase(Locale.ROOT)) ->
+                if (lower.contains("score") || lower.contains("live")) "$base $todayStr" else "$base latest $todayStr"
+            category == Category.NEWS ->
                 "$base $todayStr"
             category == Category.OTT && !lower.contains("imdb") ->
                 "$base IMDb rating streaming platform"
@@ -299,8 +321,8 @@ class UniversalSearchFivePhase(private val context: Context) {
         val c = URL(address).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
-            c.connectTimeout = 8000
-            c.readTimeout = 12000
+            c.connectTimeout = 6000
+            c.readTimeout = 9000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("Accept", "application/json")

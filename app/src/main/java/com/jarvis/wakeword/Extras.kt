@@ -99,7 +99,7 @@ object Extras {
     }
 
     private fun open(context: Context, intent: Intent, reply: String): String {
-        if (!ChatActivity.visible && !Settings.canDrawOverlays(context)) {
+        if (!HudActivity.visible && !Settings.canDrawOverlays(context)) {
             return "Allow opening apps in background in Settings first."
         }
         return try {

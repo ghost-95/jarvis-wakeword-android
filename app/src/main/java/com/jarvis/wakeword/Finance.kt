@@ -25,7 +25,7 @@ object Finance {
             return "Saved. It is sent only to the SEC, which requires a contact address."
         }
         if (text.lowercase() in listOf("graph", "show graph", "knowledge graph", "show knowledge graph")) {
-            if (!ChatActivity.visible) return "Open JARVIS first, then say: show graph."
+            if (!HudActivity.visible) return "Open JARVIS first, then say: show graph."
             context.startActivity(Intent(context, GraphActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return "Opening the knowledge graph."
         }

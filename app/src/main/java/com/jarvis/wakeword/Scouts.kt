@@ -101,7 +101,7 @@ object Scouts {
         if (trip == null && near == null) return null
         // Questions and news are not places to drive to
         if (trip == null && Regex("^(what|how|who|why|is|are|any|news)\\b|\\b(news|score|price)\\b").containsMatchIn(text)) return null
-        if (!ChatActivity.visible && !Settings.canDrawOverlays(context))
+        if (!HudActivity.visible && !Settings.canDrawOverlays(context))
             return "Allow JARVIS to display over other apps first, so it can open maps."
         val place = trip?.groupValues?.get(1) ?: near!!.groupValues[1].ifEmpty { near.groupValues[2] }
         val name = Uri.encode(place)

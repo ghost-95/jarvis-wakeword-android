@@ -10,9 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.OpenableColumns
-import android.util.Base64
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -40,7 +37,7 @@ import org.json.JSONObject
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The one JARVIS interface. Chat is opened from here when you want to type at length. */
+/** The one JARVIS interface. */
 class HudActivity : Activity() {
 
     companion object {
@@ -50,7 +47,7 @@ class HudActivity : Activity() {
             "HOME" to listOf("HOME"),
             "CHAT" to listOf("CHAT", "VOICE", "SEARCH"),
             "TASKS" to listOf("MISSIONS", "VORTEX", "FINANCE", "GRAPH", "CODE LAB"),
-            "MEDIA" to listOf("SPORTS", "MUSIC", "OTT"),
+            "SPORTS" to listOf("SPORTS"),
             "SETTINGS" to listOf("SETTINGS", "SECURITY", "MEMORY", "SKILLS"))
         private val TABS = GROUPS.values.flatten()
         private val NAMES = mapOf("VOICE" to "VOICE", "CHAT" to "CHAT", "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
@@ -61,10 +58,7 @@ class HudActivity : Activity() {
         private var greeting = ""
         private var bootedAt = 0L
         private var sport = "Cricket"
-        private var series = false
-        private var genre = ""
         private val matches = HashMap<String, kotlin.Pair<Long, List<Feeds.Match>>>()
-        private val shows = HashMap<String, kotlin.Pair<Long, List<Feeds.Show>>>()
     }
 
     private lateinit var root: FrameLayout
@@ -73,8 +67,143 @@ class HudActivity : Activity() {
     private var feedError = ""
     private var feedFailed = ""
 
-    private fun chat(action: String? = null) =
-        startActivity(Intent(this, ChatActivity::class.java).apply { if (action != null) putExtra("action", action) })
+    private var attachment: Attachment? = null
+    private var photo: android.net.Uri? = null
+    private var describeNext = false
+    private lateinit var fileChip: TextView
+
+    private fun attach(file: Attachment?) {
+        attachment = file
+        fileChip.text = if (file == null) "" else "📎 ${file.name}   ✕"
+        fileChip.visibility = if (file == null) View.GONE else View.VISIBLE
+    }
+
+    private fun attachFrom(uri: android.net.Uri) {
+        // Cloud files and photos can be slow to read
+        Thread {
+            val result = runCatching { Attach.read(applicationContext, uri) }
+            main.post {
+                if (isDestroyed) return@post
+                result.onSuccess {
+                    open("CHAT")
+                    attach(it)
+                    if (describeNext) {
+                        describeNext = false
+                        input.setText("Describe this photo.")
+                        submit()
+                    }
+                }.onFailure { show("Could not attach", it.message.orEmpty()) }
+            }
+        }.start()
+    }
+
+    private fun addMenu() {
+        val items = arrayOf("Take a photo", "Choose a file", "Share a folder", "Add offline brain model", "Import memories")
+        AlertDialog.Builder(this).setItems(items) { _, choice ->
+            perform(listOf("@camera", "@file", "@folder", "@model", "@memories")[choice])
+        }.show()
+    }
+
+    private fun pick(code: Int, intent: Intent) {
+        runCatching { @Suppress("DEPRECATION") startActivityForResult(intent, code) }
+            .onFailure { show("Not available", "No app on this phone can do that.") }
+    }
+
+    private fun documents() = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+
+    private fun takePhoto() {
+        if (Build.VERSION.SDK_INT < 29) return show("Camera", "The camera needs Android 10 or later.").let { }
+        runCatching {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "jarvis-${System.currentTimeMillis()}.jpg")
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            }
+            photo = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+            pick(4, Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photo)
+                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        }.onFailure { show("Camera", "Could not open the camera.") }
+    }
+
+    private fun voiceLock() = Dialogs.voiceLock(this, { talk(WakeWordService.ACTION_STOP) }, { standby() })
+
+    /** Things asked for by voice, the widget, the plus button or a card. */
+    private fun perform(action: String) {
+        when (action) {
+            "@file" -> pick(3, documents())
+            "@camera" -> { describeNext = true; takePhoto() }
+            "@folder" -> pick(5, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
+            "@model" -> pick(6, documents())
+            "@memories" -> pick(2, documents())
+            "@settings" -> Dialogs.keys(this) { render() }
+            "@talk" -> talk(WakeWordService.ACTION_TALK)
+            "@vortex" -> open("VORTEX")
+            "@hud" -> open("HOME")
+            "@missions" -> open("MISSIONS")
+            else -> if (action.startsWith("@doc:")) {
+                val uri = android.net.Uri.parse(action.removePrefix("@doc:"))
+                // Only files inside the folder the user shared
+                val folder = Brain.prefs(this).getString("folder", null)
+                if (folder != null && uri.scheme == "content" && uri.toString().startsWith("$folder/")) attachFrom(uri)
+            }
+        }
+    }
+
+    /** A request that arrived with the intent which opened the screen. */
+    private fun receive(source: Intent) {
+        source.getStringExtra("screen")?.let { source.removeExtra("screen"); open(it) }
+        if (source.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val stream = source.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+            val shared = source.getStringExtra(Intent.EXTRA_TEXT)
+            source.action = null
+            open("CHAT")
+            // Only accept content links, never a path into the app's own files
+            if (stream != null && stream.scheme == "content") attachFrom(stream)
+            else if (shared != null) attach(Attachment("shared text", "text/plain", null, shared.take(20000)))
+            return
+        }
+        val action = source.getStringExtra("action") ?: return
+        source.removeExtra("action")
+        main.post { if (!isDestroyed) perform(action) }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 4) {
+            val taken = photo ?: return
+            photo = null
+            if (resultCode == RESULT_OK) attachFrom(taken)
+            else {
+                describeNext = false
+                contentResolver.delete(taken, null, null) // remove the empty entry
+            }
+            return
+        }
+        val file = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            3 -> attachFrom(file)
+            5 -> {
+                contentResolver.takePersistableUriPermission(file, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                Brain.prefs(this).edit().putString("folder", file.toString()).apply()
+                show("Folder shared", "Say: list files.")
+            }
+            6 -> {
+                show("Importing", "Keep JARVIS open for a few minutes.")
+                Thread {
+                    val message = Offline.install(applicationContext, file)
+                    main.post { if (!isDestroyed) show("Offline brain", message) }
+                }.start()
+            }
+            2 -> show("Memories", runCatching {
+                val json = contentResolver.openInputStream(file)!!.bufferedReader().use { it.readText() }
+                "Imported ${Memory.get(this).importJson(json)} memories."
+            }.getOrDefault("Could not import that file."))
+        }
+    }
 
     private var tab = "HOME"
     private val main = Handler(Looper.getMainLooper())
@@ -96,9 +225,6 @@ class HudActivity : Activity() {
     private var ticker = "NVDA"
     private var voiceState = WakeWordService.STATE_STANDBY
     private var voiceText = "Say Hey JARVIS, or tap the microphone."
-    private var pendingAttachment: Attachment? = null
-    private lateinit var attachmentLabel: TextView
-    private val attachmentRequestCode = 31
 
     private val voice = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -124,11 +250,14 @@ class HudActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putString("tab", tab)
+        photo?.let { out.putString("photo", it.toString()) }
     }
 
     override fun onResume() {
         super.onResume()
         visible = true
+        Brain.onChange = { if (!isDestroyed) render() }
+        JarvisStorageGuardian.onAppVisible(this)
         val filter = IntentFilter(WakeWordService.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(voice, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(voice, filter)
@@ -139,6 +268,7 @@ class HudActivity : Activity() {
 
     override fun onPause() {
         visible = false
+        Brain.onChange = null
         main.removeCallbacks(refresh)
         runCatching { unregisterReceiver(voice) }
         super.onPause()
@@ -146,7 +276,8 @@ class HudActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra("screen")?.let { open(it) }
+        setIntent(intent)
+        receive(intent)
     }
 
     override fun onDestroy() {
@@ -196,120 +327,27 @@ class HudActivity : Activity() {
 
     private fun submit() {
         val words = input.text.toString().trim()
-        val file = pendingAttachment
+        val file = attachment
         if (words.isEmpty() && file == null) return
+        if (busy) return
         input.setText("")
-        pendingAttachment = null
-        if (::attachmentLabel.isInitialized) {
-            attachmentLabel.text = ""
-            attachmentLabel.visibility = View.GONE
-        }
         if (file != null) {
-            val prompt = words.ifEmpty { "Describe and analyse the attached file." }
-            command(prompt) {
-                Brain.reply(applicationContext, prompt, file)
+            attach(null)
+            if (tab != "CHAT") open("CHAT")
+            command(words.ifEmpty { "Describe this file." }) {
+                Brain.reply(applicationContext, words.ifEmpty { "Describe this file." }, file)
             }
             return
         }
         when (tab) {
             "MISSIONS" -> { Missions.create(this, words); render() }
-            "MUSIC" -> command(if (words.startsWith("play ", true)) words else "play $words")
             "SEARCH" -> command(if (words.startsWith("search ", true)) words else "search $words")
             "CODE LAB" -> command(words) {
-                Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\\n$words")
-                    .lines().filterNot { it.trim().startsWith("```") }.joinToString("\\n")
+                Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\n$words")
+                    .lines().filterNot { it.trim().startsWith("```") }.joinToString("\n")
             }
             else -> command(words)
         }
-    }
-
-    private fun chooseHudAttachment() {
-        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        try {
-            startActivityForResult(pick, attachmentRequestCode)
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(
-                this, "Could not open the file picker.", android.widget.Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != attachmentRequestCode || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        try {
-            data.flags.let {
-                val permission = it and Intent.FLAG_GRANT_READ_URI_PERMISSION
-                if (permission != 0) {
-                    runCatching { contentResolver.takePersistableUriPermission(uri, permission) }
-                }
-            }
-        } catch (_: Exception) {}
-
-        attachmentLabel.text = "Preparing attachment…"
-        attachmentLabel.visibility = View.VISIBLE
-        Thread {
-            val result = runCatching { readHudAttachment(uri) }
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                result.onSuccess { file ->
-                    pendingAttachment = file
-                    attachmentLabel.text = "📎 ${file.name}  ·  tap to remove"
-                    attachmentLabel.visibility = View.VISIBLE
-                }.onFailure { error ->
-                    pendingAttachment = null
-                    attachmentLabel.text = ""
-                    attachmentLabel.visibility = View.GONE
-                    android.widget.Toast.makeText(
-                        this, "Attachment failed: ${error.message ?: "Unable to read file"}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }.start()
-    }
-
-    private fun readHudAttachment(uri: Uri): Attachment {
-        var name = "file"
-        contentResolver.query(
-            uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) name = cursor.getString(0) ?: name
-        }
-
-        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-        val stored = JarvisFileVault.stage(applicationContext, uri, name)
-        val staged = stored.file
-
-        if (JarvisFileVault.isText(mime, name)) {
-            val preview = JarvisFileVault.textPreview(staged)
-            val note = if (stored.size > preview.toByteArray(Charsets.UTF_8).size) {
-                "\\n\\n[Preview only. The complete original is stored locally. AI context limits may prevent analysing the entire file.]"
-            } else ""
-            return Attachment(name, mime, null, preview + note, staged.absolutePath, stored.size)
-        }
-
-        if ((mime.startsWith("image/") || mime == "application/pdf") &&
-            stored.size <= 4L * 1024L * 1024L) {
-            val payload = Base64.encodeToString(staged.readBytes(), Base64.NO_WRAP)
-            return Attachment(name, mime, payload, null, staged.absolutePath, stored.size)
-        }
-
-        if (listOf("video/", "audio/", "image/").any { mime.startsWith(it) } ||
-            mime == "application/pdf") {
-            return Attachment(name, mime, null, null, staged.absolutePath, stored.size)
-        }
-
-        val detail = "The complete file is stored in JARVIS File Vault. " +
-            "Name: $name. Type: $mime. Size: ${stored.size} bytes. " +
-            "SHA-256: ${stored.sha256}. The current AI upload integration cannot analyse this large type of file."
-        return Attachment(name, mime, null, detail, null, stored.size)
     }
 
     private fun active(missions: List<JSONObject>) =
@@ -323,12 +361,13 @@ class HudActivity : Activity() {
 
     // ---------- sizes and text, measured on the design images ----------
 
-    private val k by lazy { resources.displayMetrics.widthPixels / DESIGN_WIDTH }
+    /** The design is sized to the short side of the screen, and never wider than a small tablet. */
+    private val contentWidth by lazy {
+        val screen = resources.displayMetrics
+        minOf(screen.widthPixels, screen.heightPixels, (600 * screen.density).toInt())
+    }
+    private val k by lazy { contentWidth / DESIGN_WIDTH }
     private fun u(v: Number) = (v.toFloat() * k).toInt()
-
-    // Keep content margins usable on narrow phones and large displays.
-    private fun responsiveSide(v: Number): Int =
-        minOf(u(v), HudDesign.dp(this, 24))
 
     private fun text(value: String, size: Float = 13f, color: String = HudDesign.WHITE, bold: Boolean = false) =
         TextView(this).apply {
@@ -368,9 +407,7 @@ class HudActivity : Activity() {
 
     private fun add(view: View, top: Number = 10, side: Number = 18, height: Int = -2) =
         body.addView(view, LinearLayout.LayoutParams(-1, height).apply {
-            topMargin = u(top)
-            marginStart = responsiveSide(side)
-            marginEnd = responsiveSide(side)
+            topMargin = u(top); marginStart = u(side); marginEnd = u(side)
         })
 
     private fun art(view: ArtView, top: Number = 0) {
@@ -447,15 +484,10 @@ class HudActivity : Activity() {
         super.onCreate(state)
         Brain.load(this)
         tab = state?.getString("tab") ?: intent.getStringExtra("screen") ?: "HOME"
-        // Draw edge-to-edge; the root view applies safe system-bar insets.
-        window.statusBarColor = 0x00000000
-        window.navigationBarColor = 0x00000000
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        window.statusBarColor = argb("#0A1420")
+        window.navigationBarColor = argb("#070E18")
 
-        title = text("J.A.R.V.I.S.", 33f, "#8FE9FF").apply {
+        title = text("J.A.R.V.I.S.", 26f, "#8FE9FF").apply {
             gravity = Gravity.CENTER
             typeface = resources.getFont(R.font.orbitron)
             letterSpacing = 0.06f
@@ -466,7 +498,7 @@ class HudActivity : Activity() {
         rightButton = FrameLayout(this)
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(u(16), u(14), u(16), u(10))
+            setPadding(u(18), u(8), u(18), u(6))
             setBackgroundColor(argb("#0A1420"))
             addView(IconView(context, "menu", "#CFE4F5", 0.6f).apply { setOnClickListener { menu(this) } },
                 LinearLayout.LayoutParams(u(42), u(42)))
@@ -494,67 +526,57 @@ class HudActivity : Activity() {
             background = shape("#0E1C2C", "#2B465C", 14)
             setPadding(u(12), u(9), u(8), u(9))
             addView(IconView(context, "plus", "#6FE0FF", 0.5f, "#12304A", "#3E7C9C").apply {
-                setOnClickListener { chooseHudAttachment() }
+                setOnClickListener { addMenu() }
             }, LinearLayout.LayoutParams(u(43), u(43)))
             addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(12); marginEnd = u(8) })
             addView(IconView(context, "mic", "#8FEBFF", 0.42f, "#1D7FA8", "#8FEBFF", glow = true).apply {
                 setOnClickListener { talk(WakeWordService.ACTION_TALK) }
-            }, LinearLayout.LayoutParams(u(62), u(62)))
+            }, LinearLayout.LayoutParams(u(54), u(54)))
             addView(IconView(context, "send", "#9FB8CC", 0.46f, "#1A2A3D").apply {
                 setOnClickListener { submit() }
             }, LinearLayout.LayoutParams(u(43), u(43)).apply { marginStart = u(5) })
-        }
-        attachmentLabel = text("", 12f, "#8FE9FF").apply {
-            visibility = View.GONE
-            setPadding(u(14), u(7), u(14), u(7))
-            setOnClickListener {
-                pendingAttachment = null
-                text = ""
-                visibility = View.GONE
-            }
         }
         val screenView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
-            fitsSystemWindows = false
-            clipChildren = false
-            clipToPadding = false
             addView(header)
             addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
             addView(tabs)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(attachmentLabel)
-            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(8)) })
+            fileChip = text("", 12.5f, "#8FE9FF").apply {
+                visibility = View.GONE
+                setPadding(u(20), u(6), u(20), u(2))
+                setOnClickListener { attach(null) }
+            }
+            addView(fileChip)
+            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(18), u(6), u(18), u(8)) })
         }
         root = FrameLayout(this).apply {
-            setBackgroundColor(argb("#070E18"))
-            clipChildren = false
-            clipToPadding = false
-            addView(screenView, FrameLayout.LayoutParams(-1, -1))
-
-            // Respect camera cutouts, status bar and navigation/gesture area.
-            setOnApplyWindowInsetsListener { view, insets ->
-                val left = insets.systemWindowInsetLeft
-                val top = insets.systemWindowInsetTop
-                val right = insets.systemWindowInsetRight
-                val bottom = insets.systemWindowInsetBottom
-                view.setPadding(left, top, right, bottom)
-                insets
-            }
+            setBackgroundColor(argb("#070E19"))
+            addView(screenView, FrameLayout.LayoutParams(
+                if (resources.displayMetrics.widthPixels > contentWidth) contentWidth else -1, -1, Gravity.CENTER_HORIZONTAL))
         }
+        // Keeps clear of the status bar, the buttons and the keyboard
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { view, insets ->
+            val space = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
+                android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.displayCutout())
+            view.setPadding(space.left, space.top, space.right, space.bottom)
+            android.view.WindowInsets.CONSUMED
+        } else root.fitsSystemWindows = true
         setContentView(root)
-        root.requestApplyInsets()
+        photo = state?.getString("photo")?.let { android.net.Uri.parse(it) }
         render()
+        Dialogs.crash(this)
+        if (state == null) receive(intent)
     }
 
     private fun menu(anchor: View) {
         val popup = PopupMenu(this, anchor)
         TABS.forEach { popup.menu.add(NAMES[it] ?: it) }
-        popup.menu.add("TEXT CHAT")
         popup.setOnMenuItemClickListener { item ->
             val name = item.title.toString()
-            if (name == "TEXT CHAT") chat() else open(TABS.firstOrNull { (NAMES[it] ?: it) == name } ?: "HOME")
+            open(TABS.firstOrNull { (NAMES[it] ?: it) == name } ?: "HOME")
             true
         }
         popup.show()
@@ -625,8 +647,6 @@ class HudActivity : Activity() {
             "CODE LAB" -> "Refine code or add a function…"
             "SPORTS" -> "Ask about a team or match…"
             "CHAT" -> "Type a message…"
-            "MUSIC" -> "Type a song or artist to play…"
-            "OTT" -> "Ask what to watch…"
             "VOICE" -> "Speak now… J.A.R.V.I.S. is listening"
             else -> "Ask J.A.R.V.I.S.… (or say \"Hey JARVIS\")"
         }
@@ -635,8 +655,6 @@ class HudActivity : Activity() {
         when (tab) {
             "HOME" -> home(missions)
             "SPORTS" -> sportsScreen()
-            "MUSIC" -> musicScreen()
-            "OTT" -> ottScreen()
             "VORTEX" -> vortexScreen(missions)
             "CHAT" -> chatScreen()
             "VOICE" -> voiceScreen()
@@ -800,14 +818,13 @@ class HudActivity : Activity() {
                 { Autopilot.set(this, true); render() }
             hour in 5..11 -> "Shall I give you the morning briefing?" to { command("brief me") }
             hour >= 18 -> "Shall I review what got done today?" to { command("review my day") }
-            else -> "Want a look at what is worth watching tonight?" to { open("OTT") }
+            else -> "Want to check today's matches?" to { open("SPORTS") }
         }
         add(card("Idea for you", idea.first + "\nTap to say yes.", "spark", HudDesign.PURPLE, click = idea.second), 9)
         add(row(pill("Sports", "trend", "#4FE3A8") { open("SPORTS") },
-            pill("Music", "speaker", "#B58AFF") { open("MUSIC") },
-            pill("OTT", "spark", HudDesign.AMBER) { open("OTT") }), 10, 14)
+            pill("Chat", "chat", "#B58AFF") { open("CHAT") }), 10, 14)
         chips("Check again" to { boot() }, "All skills" to { open("SKILLS") },
-            "Find improvements" to { command("find improvements") }, "Text chat" to { chat() })
+            "Find improvements" to { command("find improvements") })
     }
 
     // ---------- startup ----------
@@ -894,96 +911,54 @@ class HudActivity : Activity() {
     }
 
     private fun sportsScreen() {
-        subtitle.text = "SPORTS CENTRE • SCORES FROM ESPN"
+        subtitle.text = "SPORTS • TAP A MATCH FOR ITS SCORECARD"
         chips(*Feeds.SPORTS.keys.map { name ->
             (if (name == sport) "■ $name" else name) to { sport = name; feedFailed = ""; render() }
         }.toTypedArray(), bracket = false, top = 4)
         val chosen = sport
-        val list = feed(chosen, matches, 60_000L) { Feeds.matches(chosen) }
+        val list = feed(chosen, matches, 30_000L) { Feeds.matches(chosen) }
         if (list == null) { waiting(chosen); return }
+        val at = matches[chosen]?.first ?: System.currentTimeMillis()
+        add(text("Updated " + java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date(at)),
+            11f, "#8FA6BA"), 8)
         if (list.isEmpty()) add(card("No matches", "Nothing listed for $chosen right now.", "clock"), 10)
         list.forEach { game ->
             val live = game.state.startsWith("LIVE")
             add(card(game.title, listOf(game.score, game.state, game.league.takeIf { it != chosen }.orEmpty())
                 .filter { it.isNotBlank() }.joinToString("\n"), if (live) "bolt" else "trend",
                 if (live) HudDesign.GREEN else HudDesign.CYAN, border = if (live) "#2B7A5A" else "#27445A") {
-                command("search ${game.title} ${game.league} match")
+                scorecard(game)
             }, 9)
         }
         chips("Refresh" to { matches.remove(chosen); feedFailed = ""; render() },
             "Sports news" to { command("latest $chosen news today") })
     }
 
-    private fun musicScreen() {
-        subtitle.text = "MUSIC DECK • PLAYS FROM YOUTUBE"
-        val query = field("", "Song, artist or mood…").apply {
-            background = shape("#152537", "#34536B", 10)
-            setPadding(u(15), u(14), u(15), u(14))
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setOnEditorActionListener { view, _, _ ->
-                if (view.text.isNotBlank()) command("play ${view.text}")
-                true
-            }
+    /** The full card of one match. It keeps refreshing while the match is live. */
+    private fun scorecard(game: Feeds.Match) {
+        val view = text("Loading the scorecard…", 13f).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(u(22), u(16), u(22), u(16))
+            setTextColor(argb(HudDesign.WHITE))
         }
-        add(query, 6)
-        fun key(code: Int) {
-            val audio = getSystemService(android.media.AudioManager::class.java)
-            audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
-            audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+        val box = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle(game.title)
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Open on ESPN") { _, _ -> web(game.link.ifEmpty { "https://www.espn.in" }) }
+            .show()
+        fun load() {
+            Thread {
+                val result = runCatching { Feeds.scorecard(game) }
+                main.post {
+                    if (!box.isShowing || isDestroyed) return@post
+                    view.text = result.getOrElse {
+                        "Could not load the scorecard.\n${it.message.orEmpty()}\n\n${game.score}\n${game.state}"
+                    }
+                    if (game.state.startsWith("LIVE")) main.postDelayed({ if (box.isShowing) load() }, 20_000)
+                }
+            }.start()
         }
-        add(row(pill("Back", "send", "#6FD6FF") { key(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS) },
-            pill("Pause", "speaker", "#6FE6C4") { key(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) },
-            pill("Next", "send", "#6FD6FF") { key(android.view.KeyEvent.KEYCODE_MEDIA_NEXT) }), 12)
-        listOf("Hindi hits" to "latest Hindi songs", "Punjabi" to "latest Punjabi songs",
-            "English pop" to "top English pop songs", "Lo-fi focus" to "lofi beats for focus",
-            "Workout" to "workout music mix", "Old classics" to "old Hindi classic songs",
-            "Devotional" to "devotional bhajans", "Sleep" to "calm sleep music").chunked(2).forEach { two ->
-            add(row(*two.map { (name, words) ->
-                card(name, "Tap to play", "speaker", "#B58AFF") { command("play $words") }
-            }.toTypedArray()), 10)
-        }
-        val typed = { android.net.Uri.encode(query.text.toString().ifBlank { "top songs" }) }
-        chips("Spotify" to { web("https://open.spotify.com/search/${typed()}") },
-            "YouTube Music" to { web("https://music.youtube.com/search?q=${typed()}") })
-    }
-
-    private fun ottScreen() {
-        subtitle.text = "OTT ACCESS • POPULAR NOW, BEST RATED FIRST"
-        add(row(pill(if (!series) "■ Movies" else "Movies", "spark", "#6FD6FF") { series = false; feedFailed = ""; render() },
-            pill(if (series) "■ Series" else "Series", "spark", "#B58AFF") { series = true; feedFailed = ""; render() }), 4)
-        chips(*listOf("All", "Action", "Comedy", "Drama", "Thriller", "Sci-Fi", "Horror", "Animation").map { name ->
-            val value = if (name == "All") "" else name
-            (if (genre == value) "■ $name" else name) to { genre = value; feedFailed = ""; render() }
-        }.toTypedArray(), bracket = false, top = 9)
-        fun app(name: String, id: String, site: String) = pill(name, "lock", "#9FB0FF") {
-            val launch = packageManager.getLaunchIntentForPackage(id)
-            if (launch != null) startActivity(launch) else web(site)
-        }
-        add(row(app("Netflix", "com.netflix.mediaclient", "https://www.netflix.com"),
-            app("Prime", "com.amazon.avod.thirdpartyclient", "https://www.primevideo.com"),
-            app("Hotstar", "in.startv.hotstar", "https://www.hotstar.com")), 10)
-        val isSeries = series
-        val chosen = genre
-        val key = "$isSeries/$chosen"
-        val list = feed(key, shows, 6 * 3_600_000L) { Feeds.popular(isSeries, chosen) }
-        if (list == null) { waiting(key); return }
-        if (list.isEmpty()) add(card("Nothing found", "Try another genre.", "clock"), 10)
-        list.forEach { item ->
-            val rating = item.rating?.let { "IMDb $it" } ?: "No IMDb rating"
-            add(card("$rating  •  ${item.name}", listOf(item.year, item.genres).filter { it.isNotBlank() }.joinToString("  •  "),
-                "spark", HudDesign.AMBER) {
-                AlertDialog.Builder(this).setTitle(item.name)
-                    .setItems(arrayOf("Where to watch", "Open on IMDb", "Play trailer")) { _, which ->
-                        when (which) {
-                            0 -> web("https://www.justwatch.com/in/search?q=${android.net.Uri.encode(item.name)}")
-                            1 -> web("https://www.imdb.com/title/${item.id}/")
-                            else -> command("play ${item.name} ${item.year} official trailer")
-                        }
-                    }.show()
-            }, 9)
-        }
-        add(text("Source: Cinemeta catalog, IMDb ratings as it reports them", 10.5f, "#8FA6BA")
-            .apply { gravity = Gravity.CENTER }, 10)
+        load()
     }
 
     private fun vortexScreen(missions: List<JSONObject>) {
@@ -1085,22 +1060,22 @@ class HudActivity : Activity() {
         if (Providers.voiceError.isNotEmpty()) add(card("Online voice error", Providers.voiceError.take(160) +
             "\nThe phone's voice is used until this is fixed.", "warn", HudDesign.AMBER) { screen(KeysActivity::class.java) }, 10)
         if (locked) add(card("Voice lock is on", "It can reject your own voice. Tap to change it.", "voiceid", HudDesign.AMBER) {
-            chat("@settings")
+            voiceLock()
         }, 10)
         add(row(
             card("Voice Selector", "One Fish Audio voice for everything. Tap to change.", "wave") { screen(KeysActivity::class.java) },
-            card("Voice Lock Security", if (locked) "On: answers only your voice" else "Off: answers any voice", "voiceid") { chat("@settings") }), 12)
+            card("Voice Lock Security", if (locked) "On: answers only your voice" else "Off: answers any voice", "voiceid") { voiceLock() }), 12)
         add(row(
             card("Speech-to-Text", "Android speech recognition on this phone", "text") { command("voice log") },
             card("Ambient Audio Ducking", "Lowers other apps while talking", "speaker") { open("SETTINGS") }), 10)
         chips("Interrupt" to { talk(WakeWordService.ACTION_INTERRUPT) }, "Change voice" to { screen(KeysActivity::class.java) },
-            "Text chat" to { chat() }, "End session" to { talk(WakeWordService.ACTION_STANDBY) },
+            "End session" to { talk(WakeWordService.ACTION_STANDBY) },
             "Talk" to { talk(WakeWordService.ACTION_TALK) }, "Voice log" to { command("voice log") })
     }
 
     private fun chatScreen() {
         subtitle.text = "CHAT • TEXT AND VOICE IN ONE PLACE"
-        val lines = Brain.log.takeLast(24)
+        val lines = Brain.log.takeLast(100)
         if (lines.isEmpty()) add(card("No messages yet", "Type below, or tap the microphone.", "chat"), 10)
         lines.forEach { line ->
             val mine = line.startsWith("YOU: ")
@@ -1117,8 +1092,7 @@ class HudActivity : Activity() {
                 marginEnd = u(if (mine) 18 else 40)
             })
         }
-        if (busy) add(text("JARVIS is working…", 12f, "#8FA6BA"), 10)
-        chips("Attach file" to { chat("@file") }, "Camera" to { chat("@camera") }, "Full history" to { chat() })
+        if (busy) add(text(Brain.stage.ifEmpty { "JARVIS is working…" }, 12f, "#8FA6BA"), 10)
         if (!input.hasFocus()) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
@@ -1355,8 +1329,8 @@ class HudActivity : Activity() {
         finder.background = shape("#0E1D2C", "#27445A")
         finder.setPadding(u(15), u(14), u(15), u(14))
         add(finder, 10)
-        chips("Search graph" to { open("GRAPH") }, "Import memories" to { command("open my files") },
-            "Chat history" to { chat() }, "Audit log" to { show("Audit log", audit()) })
+        chips("Search graph" to { open("GRAPH") }, "Import memories" to { addMenu() },
+            "Chat history" to { open("CHAT") }, "Audit log" to { show("Audit log", audit()) })
     }
 
     private fun searchScreen() {
@@ -1484,7 +1458,7 @@ class HudActivity : Activity() {
         val routing = section("Model Routing Configuration")
         routing.line("Primary Reasoning Engine", strong, null) { model("Strong model", "smart_model", strong) }
         routing.line("Fallback Model", fast, null) { model("Fast model", "model", fast) }
-        routing.line("Gemini key ${saved("gemini")} • Tavily key", saved("tavily"), null) { chat("@settings") }
+        routing.line("Gemini key ${saved("gemini")} • Tavily key", saved("tavily"), null) { Dialogs.keys(this@HudActivity) { render() } }
         routing.line("More API keys", "add or test", null) { screen(KeysActivity::class.java) }
         add(routing, 8)
 
@@ -1511,8 +1485,14 @@ class HudActivity : Activity() {
         test.setPadding(u(13), u(12), u(13), u(12))
         test.setOnClickListener { command("run diagnostics") }
         add(test, 10)
-        chips("Self test" to { command("self test") }, "Background check" to { command("background check") },
-            "Voice log" to { command("voice log") })
+        add(row(card("Voice lock", if (SpeakerId.enabled(this)) "On" else "Off", "voiceid") { voiceLock() },
+            card("Phone permissions", "Background and alerts", "shield") { Dialogs.permissions(this) }), 10)
+        add(row(card("Backup memories", "Save to Downloads", "note") { Dialogs.backup(this) },
+            card("Activity", "Which model answered", "clock") {
+                show("Activity", Brain.activity(this).joinToString("\n\n"))
+            }), 10)
+        chips("Background check" to { command("background check") }, "Voice log" to { command("voice log") },
+            "Clear chat" to { command("clear chat") })
     }
     private fun show(title: String, value: String) =
         AlertDialog.Builder(this).setTitle(title).setMessage(value.ifEmpty { "Nothing yet." })
@@ -1532,7 +1512,7 @@ class HudActivity : Activity() {
     }
 
     private fun skillsScreen() {
-        subtitle.text = "SKILLS · 10 NEW ABILITIES"
+        subtitle.text = "SKILLS"
         add(card("Tap a card", "Cards ending in … fill the bar below; finish the line and press send.", "spark"), 4)
         add(card("Learn a new skill…", "JARVIS writes it, tests it and asks before installing", "spark", HudDesign.PURPLE) {
             fill("learn a skill that ")
@@ -1582,7 +1562,6 @@ class HudActivity : Activity() {
         answerView = box
         add(box, 8)
         add(row(
-            card("Unit & Integration Tests", "No automated tests in this app yet", "checkring", HudDesign.AMBER),
             card("Sandbox & Security Gate", "The agent only writes text. It cannot run or push code.", "shield", HudDesign.GREEN)), 10)
         chips("Copy" to {
             getSystemService(ClipboardManager::class.java)

@@ -183,7 +183,7 @@ object Growth {
     }
 
     private fun start(context: Context, intent: Intent, reply: String): String {
-        if (!ChatActivity.visible && !Settings.canDrawOverlays(context)) {
+        if (!HudActivity.visible && !Settings.canDrawOverlays(context)) {
             return "Open JARVIS first, or allow it to open apps in Settings."
         }
         return try {

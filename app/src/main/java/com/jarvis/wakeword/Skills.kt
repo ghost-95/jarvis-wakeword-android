@@ -53,7 +53,7 @@ object Skills {
 
         // Optional services
         match("(?:add |show |open )?(?:my )?api keys?")?.let {
-            if (!ChatActivity.visible && !HudActivity.visible) return "SECURITY" to "Open JARVIS first, then say: api keys."
+            if (!HudActivity.visible) return "SECURITY" to "Open JARVIS first, then say: api keys."
             context.startActivity(Intent(context, KeysActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return "SECURITY" to "Opening your keys."
         }

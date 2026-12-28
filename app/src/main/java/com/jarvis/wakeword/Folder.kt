@@ -87,7 +87,7 @@ object Folder {
                 .insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return "I could not save the image."
             context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-            if (ChatActivity.visible) runCatching {
+            if (HudActivity.visible) runCatching {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
