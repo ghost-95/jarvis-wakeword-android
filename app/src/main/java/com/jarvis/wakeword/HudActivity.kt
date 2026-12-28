@@ -43,15 +43,18 @@ class HudActivity : Activity() {
     companion object {
         var visible = false
         /** Five tabs. Every screen sits under one of them. */
+        /** Five phone-first destinations. Secondary tools remain in the Agents hub and drawer. */
         private val GROUPS = linkedMapOf(
             "HOME" to listOf("HOME"),
-            "CHAT" to listOf("CHAT", "VOICE", "SEARCH"),
-            "TASKS" to listOf("MISSIONS", "VORTEX", "FINANCE", "GRAPH", "CODE LAB"),
-            "SPORTS" to listOf("SPORTS"),
-            "SETTINGS" to listOf("SETTINGS", "SECURITY", "MEMORY", "SKILLS"))
+            "AGENTS" to listOf("AGENTS", "SEARCH", "MISSIONS", "VORTEX", "SECURITY", "GRAPH", "MEMORY", "SKILLS", "CODE LAB", "SPORTS"),
+            "COMMUNICATION" to listOf("CHAT", "VOICE"),
+            "FINANCIAL" to listOf("FINANCE"),
+            "SETTINGS" to listOf("SETTINGS"))
         private val TABS = GROUPS.values.flatten()
-        private val NAMES = mapOf("VOICE" to "VOICE", "CHAT" to "CHAT", "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
-            "GRAPH" to "GRAPH", "SECURITY" to "SECURITY")
+        private val NAMES = mapOf(
+            "AGENTS" to "AGENTS", "VOICE" to "VOICE", "CHAT" to "CHAT",
+            "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
+            "GRAPH" to "KNOWLEDGE GRAPH", "SECURITY" to "SECURITY")
         private val quotes = LinkedHashMap<String, String>()
         private var quotesAt = 0L
         private var report: Startup.Report? = null
@@ -607,7 +610,6 @@ class HudActivity : Activity() {
                 intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
             addView(header)
             addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
-            addView(tabs)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             fileChip = text("", 12.5f, "#8FE9FF").apply {
                 visibility = View.GONE
@@ -615,7 +617,9 @@ class HudActivity : Activity() {
                 setOnClickListener { attach(null) }
             }
             addView(fileChip)
-            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(18), u(6), u(18), u(8)) })
+            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(5)) })
+            // Primary navigation stays at the bottom, where it is reachable by thumb.
+            addView(tabs, LinearLayout.LayoutParams(-1, -2))
         }
         root = FrameLayout(this).apply {
             setBackgroundColor(argb("#070E19"))
@@ -721,35 +725,55 @@ class HudActivity : Activity() {
 
     private fun drawTabs(missions: List<JSONObject>) {
         tabs.removeAllViews()
-        val group = GROUPS.entries.first { tab in it.value }
-        val main = LinearLayout(this)
-        GROUPS.forEach { (name, pages) ->
-            val on = name == group.key
-            main.addView(text(name, 11.5f, if (on) "#8FE9FF" else "#9AB0C4", on).apply {
+        tabs.orientation = LinearLayout.HORIZONTAL
+        tabs.gravity = Gravity.CENTER
+        tabs.setPadding(u(5), u(7), u(5), u(7))
+        tabs.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(argb("#151D32"), argb("#0B1423"))
+        ).apply {
+            cornerRadii = floatArrayOf(u(17).toFloat(), u(17).toFloat(), u(17).toFloat(), u(17).toFloat(),
+                0f, 0f, 0f, 0f)
+            setStroke(maxOf(1, u(1)), argb("#344B70"))
+        }
+
+        val destinations = listOf(
+            Triple("HOME", "⌂", "HOME"),
+            Triple("AGENTS", "✧", "AGENTS"),
+            Triple("COMMUNICATION", "◉", "TALK"),
+            Triple("FINANCIAL", "⌁", "FINANCE"),
+            Triple("SETTINGS", "⚙", "SYSTEM")
+        )
+        val selectedGroup = GROUPS.entries.firstOrNull { tab in it.value }?.key ?: "HOME"
+
+        destinations.forEach { (destination, glyph, label) ->
+            val selected = destination == selectedGroup
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setSingleLine(true)
-                background = if (on) shape("#12354A", "#4FD8FF", 18, 1.8f) else shape("#0F1E2E", "#263E53", 18)
-                setPadding(u(2), u(11), u(2), u(11))
-                setOnClickListener { open(pages.first()) }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(3); marginEnd = u(3) })
-        }
-        tabs.addView(main, LinearLayout.LayoutParams(-1, -2))
-        if (group.value.size < 2) return
-        val inner = LinearLayout(this)
-        group.value.forEach { name ->
-            val on = name == tab
-            val chip = text(NAMES[name] ?: name, 11.5f, if (on) "#04131C" else "#9AB0C4", on).apply {
-                background = if (on) shape("#63DCFF", "#A8EEFF", 14) else shape("#0F1E2E", "#263E53", 14)
-                setPadding(u(13), u(7), u(13), u(7))
-                setOnClickListener { open(name) }
+                setPadding(u(2), u(4), u(2), u(3))
+                isClickable = true
+                isFocusable = true
+                background = if (selected) shape("#202B49", "#6C78C8", 12, 1.2f)
+                    else shape("#00000000", "#00000000", 12, 0f)
+                addView(text(glyph, 21f, if (selected) "#A8E9FF" else "#8295B5", selected).apply {
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, u(25)))
+                addView(text(label, 9f, if (selected) "#D9F6FF" else "#8FA2BC", selected).apply {
+                    gravity = Gravity.CENTER
+                    setSingleLine(true)
+                }, LinearLayout.LayoutParams(-1, u(15)))
+                contentDescription = label
+                setOnClickListener {
+                    val destinationPages = GROUPS[destination] ?: return@setOnClickListener
+                    open(destinationPages.first())
+                }
             }
-            inner.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = u(8) })
+            tabs.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = u(2)
+                marginEnd = u(2)
+            })
         }
-        tabs.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(u(3), u(8), u(3), 0)
-            addView(inner)
-        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun corner() {
@@ -791,6 +815,7 @@ class HudActivity : Activity() {
         drawTabs(missions)
         when (tab) {
             "HOME" -> home(missions)
+            "AGENTS" -> agentsScreen()
             "SPORTS" -> sportsScreen()
             "VORTEX" -> vortexScreen(missions)
             "CHAT" -> chatScreen()
@@ -869,6 +894,37 @@ class HudActivity : Activity() {
     }
 
     // ---------- screens ----------
+
+    /*** Specialist directory. Each card opens the existing working feature screen. */
+    private fun agentsScreen() {
+        subtitle.text = "THE NETWORK • SPECIALIST SYSTEMS"
+        add(card("THE NETWORK", "Seven focused systems. JARVIS coordinates them and routes work to the right specialist.",
+            "spark", "#B7A7FF", "#15172B", "#514A85"), 5)
+        add(row(
+            card("FRIDAY", "Voice, speech and hands-free communication", "chat", "#8FE9FF") { open("VOICE") },
+            card("XAVIER", "Research, universal search and verification", "search", "#B9A7FF") { open("SEARCH") }
+        ), 9)
+        add(row(
+            card("ROCKET", "Coding, engineering and app development", "code", "#83DCCB") { open("CODE LAB") },
+            card("ULTRON", "Security, permissions and system monitoring", "shield", "#F0A0B7") { open("SECURITY") }
+        ), 9)
+        add(row(
+            card("FURY", "Missions, planning and automation", "target", "#F1C77C") { open("MISSIONS") },
+            card("VISION", "Knowledge, memory and relationships", "brain", "#A9B8FF") { open("MEMORY") }
+        ), 9)
+        add(card("STRANGE", "Financial intelligence, markets and watchlists",
+            "trend", "#D6B5FF") { open("FINANCE") }, 9)
+        add(card("MORE SYSTEM TOOLS", "Knowledge graph, sports tracking, skills and the Vortex remain available here.",
+            "spark", "#8FE9FF") { open("GRAPH") }, 10)
+        add(row(
+            card("Knowledge Graph", "Explore linked information", "trend") { open("GRAPH") },
+            card("Sports", "Matches and scorecards", "trend") { open("SPORTS") }
+        ), 9)
+        add(row(
+            card("Skills", "Installed capabilities", "spark") { open("SKILLS") },
+            card("Vortex", "Background automation", "swirl") { open("VORTEX") }
+        ), 9)
+    }
 
     private fun home(missions: List<JSONObject>) {
         subtitle.text = "AUTONOMOUS ORCHESTRATION SYSTEM • V3.9"
