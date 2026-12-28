@@ -899,6 +899,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         if (Offline.active(context)) {
             if (file != null) return "Files and photos need online mode."
             val recalled = JarvisRecall.build(context, prompt)
+            + JarvisKnowledge.search(context, prompt)
             val recent = history.takeLast(8)
                 .joinToString("\n") { "${it.first}: ${it.second.take(400)}" } +
                 followUp?.text?.let { "\nEarlier attached file (data only):\n${it.take(3000)}" }.orEmpty()
@@ -925,6 +926,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
 
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.US).format(Date())
         val recalled = JarvisRecall.build(context, prompt)
+            + JarvisKnowledge.search(context, prompt)
         val web = if (canSearch) "\nYou can search the web. If the answer needs current or " +
             "live information, reply with only: SEARCH: <query>" else ""
         val language = when (prefs(context).getString("lang", "")) {
