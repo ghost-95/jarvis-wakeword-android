@@ -1,18 +1,48 @@
 package com.jarvis.wakeword.ui
 
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -121,7 +151,8 @@ fun JarvisLivingScreen(onSpeakRequested: (agent: String, text: String) -> Unit =
     }
 }
 
-@Composable private fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+@Composable
+private fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(JColors.Card).border(1.dp, JColors.Border, RoundedCornerShape(16.dp)).padding(14.dp), content = content)
 
 @Composable
@@ -141,7 +172,7 @@ private fun NeuralOrb(primary: Color = JColors.Glow, secondary: Color = JColors.
 }
 
 @Composable
-private fun HomeTab(onExplore: () -> Unit) = LazyColumn(Modifier.fillMaxSize(), ContentPadding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+private fun HomeTab(onExplore: () -> Unit) = LazyColumn(Modifier.fillMaxSize(), PaddingValues(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
     item { NeuralOrb(size = 195.dp) }
     item { Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Good evening, Neeraj.", color = JColors.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold); Text("Ready when you are. System fully synchronized.", color = JColors.Muted, fontSize = 13.sp) } }
     item { GlassCard { Text("4 decisions • 14 min", color = JColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp); Text("Your calendar is clear for the rest of the day.", color = JColors.Muted, fontSize = 12.sp) } }
@@ -199,7 +230,7 @@ private fun TalkTab(agent: String, onSend: (String) -> Unit) = Column(Modifier.f
 }
 
 @Composable
-private fun FinanceTab() = LazyColumn(Modifier.fillMaxSize(), ContentPadding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+private fun FinanceTab() = LazyColumn(Modifier.fillMaxSize(), PaddingValues(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
     item {
         Box(Alignment.Center) {
             NeuralOrb(JColors.Emerald, JColors.Amber, 180.dp)
@@ -235,30 +266,14 @@ private fun SystemTab() {
         item { NeuralOrb(JColors.Cyan, JColors.Emerald, 160.dp) }
         item {
             GlassCard {
-                Text(
-                    text = "STT: Vosk Local • TTS: Kokoro-82M (sid=26)",
-                    color = JColors.Cyan,
-                    fontSize = 12.sp
-                )
-                Slider(
-                    value = rate,
-                    onValueChange = { rate = it },
-                    valueRange = 0.7f..1.4f
-                )
+                Text("STT: Vosk Local • TTS: Kokoro-82M (sid=26)", color = JColors.Cyan, fontSize = 12.sp)
+                Slider(value = rate, onValueChange = { rate = it }, valueRange = 0.7f..1.4f)
             }
         }
         item {
             GlassCard {
-                Text(
-                    text = "Wake Sensitivity: %.2f".format(sens),
-                    color = JColors.Text,
-                    fontSize = 12.sp
-                )
-                Slider(
-                    value = sens,
-                    onValueChange = { sens = it },
-                    valueRange = 0.2f..0.95f
-                )
+                Text("Wake Sensitivity: %.2f".format(sens), color = JColors.Text, fontSize = 12.sp)
+                Slider(value = sens, onValueChange = { sens = it }, valueRange = 0.2f..0.95f)
             }
         }
     }
