@@ -54,6 +54,28 @@ object Missions {
 
     private fun get(context: Context, id: Long) = all(context).find { it.optLong("id") == id }
 
+    /** Missions whose phone or reminder action is running right now. */
+    private val acting = java.util.Collections.synchronizedSet(HashSet<Long>())
+
+    /** Saves a device step as RUNNING before its tool is called. False means do not call it. */
+    @Synchronized
+    private fun claim(context: Context, id: Long, index: Int): Boolean {
+        val task = get(context, id) ?: return false
+        if (task.optBoolean("paused") || task.optString("status") != "RUNNING") return false
+        if (task.getJSONArray("steps").getJSONObject(index).optString("status") != "PENDING") return false
+        update(context, id) {
+            val step = it.getJSONArray("steps").getJSONObject(index)
+            step.put("status", "RUNNING").put("startedAt", System.currentTimeMillis())
+            step.remove("error")
+            log(it, "${step.optString("agent")}: ${step.optString("task")}")
+            event(it, "STEP_STARTED", step.optString("task"), index)
+        }
+        check(get(context, id)?.getJSONArray("steps")?.getJSONObject(index)?.optString("status") == "RUNNING") {
+            "Could not save the mission, so the action was not started"
+        }
+        return true
+    }
+
     private fun log(task: JSONObject, line: String) {
         val log = task.optJSONArray("log") ?: JSONArray().also { task.put("log", it) }
         log.put("${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())}  $line")
@@ -102,6 +124,7 @@ object Missions {
 
     /** Resume unfinished work with a fresh permission check and bounded recovery. */
     fun resume(context: Context, id: Long) {
+        if (id in acting) return
         update(context, id) {
             val steps = it.getJSONArray("steps")
             val uncertain = (0 until steps.length()).filter { index ->
@@ -175,7 +198,18 @@ object Missions {
     }
 
     /** Fingerprint of the goal and plan, so permission covers only what was shown. */
-    fun ticket(task: JSONObject) = hash(task.optString("goal") + plan(task))
+    fun ticket(task: JSONObject): String {
+        val steps = task.optJSONArray("steps") ?: JSONArray()
+        val fields = listOf(
+            "tool", "task", "agent", "specialistId", "test", "responsibility",
+            "handoff", "dependsOn", "risk", "requiresApproval"
+        )
+        val values = listOf(task.optString("goal")) + (0 until steps.length()).flatMap { i ->
+            fields.map { steps.getJSONObject(i).opt(it)?.toString().orEmpty() }
+        }
+        // Each value carries its length, so two different plans never read the same
+        return hash(values.joinToString("") { "${it.length}:$it" })
+    }
 
     /** Runs the task only if it still matches the plan you saw. */
     fun allow(context: Context, id: Long, ticket: String): Boolean {
@@ -391,15 +425,21 @@ object Missions {
                                 dependencyStep.optString("output").take(3000)
                         }
 
-                        progress(context, id) {
-                            val current = it.getJSONArray("steps").getJSONObject(index)
-                            current.put("status", "RUNNING")
-                                .put("startedAt", System.currentTimeMillis())
-                            current.remove("finishedAt")
-                            current.remove("durationMs")
-                            current.remove("error")
-                            log(it, "${step.optString("agent")}: ${step.optString("task")}")
-                            event(it, "STEP_STARTED", step.optString("task"), index)
+                        if (step.optString("tool") in setOf("phone", "reminder")) {
+                            // Cancel or Pause pressed just now means the action is not called
+                            if (!claim(context, id, index)) return
+                            acting.add(id)
+                        } else {
+                            progress(context, id) {
+                                val current = it.getJSONArray("steps").getJSONObject(index)
+                                current.put("status", "RUNNING")
+                                    .put("startedAt", System.currentTimeMillis())
+                                current.remove("finishedAt")
+                                current.remove("durationMs")
+                                current.remove("error")
+                                log(it, "${step.optString("agent")}: ${step.optString("task")}")
+                                event(it, "STEP_STARTED", step.optString("task"), index)
+                            }
                         }
 
                         index to executor.submit<String> {
@@ -412,9 +452,14 @@ object Missions {
                     // Collect the whole batch before deciding whether the mission
                     // can proceed. Independent siblings are allowed to finish.
                     for ((index, future) in futures) {
+                        val device = steps.getJSONObject(index).optString("tool") in setOf("phone", "reminder")
+                        // An action that happened is recorded even if you paused or cancelled meanwhile
+                        val save: ((JSONObject) -> Unit) -> Unit = { change ->
+                            if (device) update(context, id, change) else progress(context, id, change)
+                        }
                         try {
                             val output = future.get()
-                            progress(context, id) {
+                            save {
                                 val current = it.getJSONArray("steps").getJSONObject(index)
                                 val finished = System.currentTimeMillis()
                                 val started = current.optLong("startedAt", finished)
@@ -426,7 +471,7 @@ object Missions {
                             }
                         } catch (e: Exception) {
                             val reason = e.cause as? Exception ?: e
-                            progress(context, id) {
+                            save {
                                 val current = it.getJSONArray("steps").getJSONObject(index)
                                 val finished = System.currentTimeMillis()
                                 val started = current.optLong("startedAt", finished)
@@ -461,6 +506,8 @@ object Missions {
                                 )
                             }
                             if (batchFailure == null) batchFailure = reason
+                        } finally {
+                            if (device) acting.remove(id)
                         }
                     }
 

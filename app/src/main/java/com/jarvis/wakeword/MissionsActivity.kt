@@ -248,11 +248,13 @@ class MissionsActivity : Activity() {
                     "DONE" -> "✓"
                     "RUNNING" -> "◉"
                     "FAILED" -> "✕"
+                    "ACTION_UNCERTAIN" -> "?"
                     else -> "○"
                 }
                 val stepColor = when (stepStatus) {
                     "DONE" -> HudDesign.GREEN
                     "FAILED" -> HudDesign.RED
+                    "ACTION_UNCERTAIN" -> HudDesign.AMBER
                     "RUNNING" -> HudDesign.CYAN
                     else -> HudDesign.MUTED
                 }
