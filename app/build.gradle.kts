@@ -44,6 +44,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.github.msnilsen:openwakeword-android:0.1.2")
+    testImplementation("junit:junit:4.13.2")
 }
 
 // The voice-match model (29 MB) is downloaded at build time instead of kept in Git

@@ -2,6 +2,9 @@ name: Build JARVIS Wake Word APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
   push:
     branches:
       - main
@@ -35,12 +38,18 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x ./gradlew
 
-      - name: Use my signing key
+      - name: Use repository signing key when available
         env:
           KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
         run: |
-          test -n "$KEYSTORE"
-          echo "$KEYSTORE" | base64 -d > app/debug.keystore
+          if [ -n "$KEYSTORE" ]; then
+            printf '%s' "$KEYSTORE" | base64 -d > app/debug.keystore
+          else
+            echo "No custom debug key supplied; Gradle will use its default debug key."
+          fi
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug
