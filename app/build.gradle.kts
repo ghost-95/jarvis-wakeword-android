@@ -10,6 +10,12 @@ android {
     namespace = "com.jarvis.wakeword"
     compileSdk = 35
 
+    packaging {
+        jniLibs {
+            pickFirsts += "**/libonnxruntime.so"
+        }
+    }
+
     defaultConfig {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
