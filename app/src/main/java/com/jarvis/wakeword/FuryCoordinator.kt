@@ -75,12 +75,25 @@ object FuryCoordinator {
     )
 
     private val sensitivePatterns = listOf(
-        Regex("\\\\b(delete|erase|remove|wipe|format)\\\\b"),
-        Regex("\\\\b(send|message|email|call|post|publish|share)\\\\b"),
-        Regex("\\\\b(pay|purchase|buy|order|transfer|spend|withdraw)\\\\b"),
-        Regex("\\\\b(install|uninstall|merge|deploy|release)\\\\b"),
-        Regex("\\\\b(password|credential|security setting|permission change)\\\\b")
+        Regex("\\b(delete|erase|remove|wipe|format)\\b"),
+        Regex("\\b(send|message|email|call|post|publish|share)\\b"),
+        Regex("\\b(pay|purchase|buy|order|transfer|spend|withdraw)\\b"),
+        Regex("\\b(install|uninstall|merge|deploy|release)\\b"),
+        Regex("\\b(password|credential|security setting|permission change)\\b")
     )
+
+    /** Bridges existing mission roles to the new specialist identities. */
+    fun specialistForLegacyAgent(agent: String): FurySpecialist? {
+        val id = when (agent.trim().uppercase()) {
+            "RESEARCH" -> "XAVIER"
+            "PLANNING" -> "FURY"
+            "CODING" -> "ROCKET"
+            "FINANCE" -> "STRANGE"
+            "WRITER" -> "FRIDAY"
+            else -> agent.trim().uppercase()
+        }
+        return specialist(id)
+    }
 
     fun specialists(): List<FurySpecialist> = registry.toList()
 
