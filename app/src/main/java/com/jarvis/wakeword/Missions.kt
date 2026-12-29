@@ -99,17 +99,39 @@ object Missions {
         }
     }
 
-    /** Resume and retry: finished steps are kept, the rest run again. */
+    /** Resume unfinished work with a fresh permission check and bounded recovery. */
     fun resume(context: Context, id: Long) {
         update(context, id) {
             val steps = it.getJSONArray("steps")
-            for (i in 0 until steps.length()) {
-                val step = steps.getJSONObject(i)
-                if (step.optString("status") != "DONE") step.put("status", "PENDING").put("tries", 0)
+            val failed = (0 until steps.length()).filter {
+                steps.getJSONObject(it).optString("status") == "FAILED"
             }
-            it.put("status", "PENDING").put("paused", false)
-            it.remove("error")
-            log(it, "Resumed")
+            val exhausted = failed.filter {
+                steps.getJSONObject(it).optInt("recoveryAttempts", 0) >= 2
+            }
+
+            if (exhausted.isNotEmpty()) {
+                it.put("status", "FAILED")
+                log(it, "Recovery limit reached for step(s): ${exhausted.joinToString { (it + 1).toString() }}")
+                event(it, "RECOVERY_LIMIT_REACHED", "Maximum recovery attempts reached")
+            } else {
+                for (i in 0 until steps.length()) {
+                    val step = steps.getJSONObject(i)
+                    if (step.optString("status") != "DONE") {
+                        if (step.optString("status") == "FAILED") {
+                            val attempts = step.optInt("recoveryAttempts", 0) + 1
+                            step.put("recoveryAttempts", attempts)
+                                .put("recoveryStatus", "RETRY_REQUESTED")
+                            event(it, "RECOVERY_REQUESTED", "User requested recovery attempt $attempts", i)
+                        }
+                        step.put("status", "PENDING").put("tries", 0)
+                    }
+                }
+                it.put("status", "PENDING").put("paused", false).put("allowed", false)
+                it.remove("error")
+                log(it, "Resumed; permission required before execution")
+                event(it, "MISSION_RESUMED", "Unfinished steps queued; fresh permission required")
+            }
         }
         start(context)
     }
@@ -310,11 +332,16 @@ object Missions {
                         val current = it.getJSONArray("steps").getJSONObject(i)
                         val finished = System.currentTimeMillis()
                         val started = current.optLong("startedAt", finished)
+                        val reason = e.message ?: "Unknown step error"
                         current.put("status", "FAILED")
-                            .put("error", e.message ?: "Unknown step error")
+                            .put("error", reason)
+                            .put("recoveryStatus", "AWAITING_USER_DECISION")
+                            .put("failedSpecialist", current.optString("specialistId"))
                             .put("finishedAt", finished)
                             .put("durationMs", (finished - started).coerceAtLeast(0))
-                        event(it, "STEP_FAILED", e.message ?: "Unknown step error", i)
+                        event(it, "STEP_FAILED", reason, i)
+                        event(it, "RECOVERY_AVAILABLE", "A bounded, user-authorized retry is available", i)
+                        log(it, "Recovery available for step ${i + 1}; completed steps will be preserved")
                     }
                     throw e
                 }
