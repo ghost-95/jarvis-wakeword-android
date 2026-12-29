@@ -230,24 +230,37 @@ private fun TalkTab(agent: String, onSend: (String) -> Unit) = Column(Modifier.f
 }
 
 @Composable
-private fun FinanceTab() = LazyColumn(Modifier.fillMaxSize(), PaddingValues(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-    item {
-        Box(Alignment.Center) {
-            NeuralOrb(JColors.Emerald, JColors.Amber, 180.dp)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("PORTFOLIO", color = JColors.Muted, fontSize = 10.sp)
-                Text("$124,850", color = JColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("+4.2% TODAY", color = JColors.Emerald, fontSize = 11.sp)
+private fun FinanceTab() {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        item {
+            Box(contentAlignment = Alignment.Center) {
+                NeuralOrb(JColors.Emerald, JColors.Amber, 180.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("PORTFOLIO", color = JColors.Muted, fontSize = 10.sp)
+                    Text("$124,850", color = JColors.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("+4.2% TODAY", color = JColors.Emerald, fontSize = 11.sp)
+                }
             }
         }
-    }
-    item {
-        GlassCard {
-            Text("Market Trend & Predictive Telemetry", color = JColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp)) {
-                val pts = listOf(0.8f, 0.65f, 0.72f, 0.48f, 0.55f, 0.30f, 0.18f)
-                val p = Path().apply { pts.forEachIndexed { i, v -> val x = i * (size.width / (pts.size - 1)); val y = v * size.height; if (i == 0) moveTo(x, y) else lineTo(x, y) } }
-                drawPath(p, JColors.Emerald, style = Stroke(4f, cap = StrokeCap.Round))
+        item {
+            GlassCard {
+                Text("Market Trend & Predictive Telemetry", color = JColors.Text, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp)) {
+                    val pts = listOf(0.8f, 0.65f, 0.72f, 0.48f, 0.55f, 0.30f, 0.18f)
+                    val path = Path().apply {
+                        pts.forEachIndexed { i, v ->
+                            val x = i * (size.width / (pts.size - 1))
+                            val y = v * size.height
+                            if (i == 0) moveTo(x, y) else lineTo(x, y)
+                        }
+                    }
+                    drawPath(path, JColors.Emerald, style = Stroke(4f, cap = StrokeCap.Round))
+                }
             }
         }
     }
@@ -257,24 +270,19 @@ private fun FinanceTab() = LazyColumn(Modifier.fillMaxSize(), PaddingValues(16.d
 private fun SystemTab() {
     var rate by remember { mutableStateOf(1.0f) }
     var sens by remember { mutableStateOf(0.65f) }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        item { NeuralOrb(JColors.Cyan, JColors.Emerald, 160.dp) }
-        item {
-            GlassCard {
-                Text("STT: Vosk Local • TTS: Kokoro-82M (sid=26)", color = JColors.Cyan, fontSize = 12.sp)
-                Slider(value = rate, onValueChange = { rate = it }, valueRange = 0.7f..1.4f)
-            }
+        NeuralOrb(JColors.Cyan, JColors.Emerald, 160.dp)
+        GlassCard {
+            Text("STT: Vosk Local • TTS: Kokoro-82M (sid=26)", color = JColors.Cyan, fontSize = 12.sp)
+            Slider(value = rate, onValueChange = { rate = it }, valueRange = 0.7f..1.4f)
         }
-        item {
-            GlassCard {
-                Text("Wake Sensitivity: %.2f".format(sens), color = JColors.Text, fontSize = 12.sp)
-                Slider(value = sens, onValueChange = { sens = it }, valueRange = 0.2f..0.95f)
-            }
+        GlassCard {
+            Text("Wake Sensitivity: %.2f".format(sens), color = JColors.Text, fontSize = 12.sp)
+            Slider(value = sens, onValueChange = { sens = it }, valueRange = 0.2f..0.95f)
         }
     }
 }
