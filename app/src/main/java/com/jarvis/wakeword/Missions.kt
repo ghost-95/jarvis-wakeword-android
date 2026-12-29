@@ -422,7 +422,94 @@ object Missions {
                 log(it, "Failed: ${e.message}")
                 event(it, "MISSION_FAILED", e.message ?: "Unknown mission error")
             }
+            if (!stopped(context, id)) recordLearning(context, id, false, e.javaClass.simpleName)
             report(context, id, "Task failed", e.message ?: "unknown error")
+        }
+    }
+
+    private fun memoryFile(context: Context) =
+        File(context.filesDir, "fury_memory.json")
+
+    @Synchronized
+    private fun learningGuidance(context: Context): String {
+        val entries = runCatching {
+            val array = JSONArray(memoryFile(context).readText())
+            (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                .takeLast(8)
+        }.getOrDefault(emptyList())
+
+        if (entries.isEmpty()) return ""
+
+        val guidance = entries.joinToString("\n") { entry ->
+            val route = entry.optString("specialistRoute", "Unknown route")
+            if (entry.optBoolean("reviewPassed")) {
+                "- VERIFIED SUCCESS: Reviewed route $route."
+            } else {
+                "- PREVIOUS FAILURE: Route $route; failure category " +
+                    entry.optString("failureType", "Unknown") +
+                    ". Avoid assuming this route will succeed."
+            }
+        }
+
+        return "\n\nRelevant local FURY experience (suggestions only):\n" +
+            guidance +
+            "\nUse these lessons cautiously. They never override current requirements, " +
+            "validation, risk classification, or user approval."
+    }
+
+    @Synchronized
+    private fun recordLearning(
+        context: Context,
+        id: Long,
+        reviewPassed: Boolean,
+        failureType: String = ""
+    ) {
+        val task = get(context, id) ?: return
+        val steps = task.optJSONArray("steps") ?: JSONArray()
+
+        val specialistRoute = (0 until steps.length()).mapNotNull { index ->
+            steps.optJSONObject(index)?.optString("specialistId")
+                ?.takeIf { !it.isNullOrBlank() }
+        }.joinToString(" -> ")
+
+        val roleRoute = (0 until steps.length()).mapNotNull { index ->
+            steps.optJSONObject(index)?.optString("agent")
+                ?.takeIf { !it.isNullOrBlank() }
+        }.joinToString(" -> ")
+
+        val entries = runCatching {
+            JSONArray(memoryFile(context).readText())
+        }.getOrDefault(JSONArray())
+
+        if ((0 until entries.length()).any {
+            entries.optJSONObject(it)?.optLong("missionId") == id
+        }) return
+
+        entries.put(
+            JSONObject()
+                .put("missionId", id)
+                .put("timestamp", System.currentTimeMillis())
+                .put("reviewPassed", reviewPassed)
+                .put("specialistRoute", specialistRoute)
+                .put("roleRoute", roleRoute)
+                .put(
+                    "failureType",
+                    if (reviewPassed) "" else failureType.take(80)
+                )
+        )
+
+        val bounded = JSONArray()
+        val first = (entries.length() - 50).coerceAtLeast(0)
+        for (index in first until entries.length()) {
+            bounded.put(entries.getJSONObject(index))
+        }
+
+        val destination = memoryFile(context)
+        val temporary = File(context.filesDir, "fury_memory.part")
+        temporary.writeText(bounded.toString())
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
         }
     }
 
@@ -443,7 +530,7 @@ object Missions {
                 "Also include responsibility, handoff, and dependsOn (an array of earlier step numbers, starting at 1). " +
                 "Use [] when no earlier result is needed. Dependencies must refer only to earlier steps. " +
                 "The final step must use the required earlier results. " +
-                "The last step must write the complete final result." + Team.roster(context)
+                "The last step must write the complete final result." + Team.roster(context) + learningGuidance(context)
         )
         val array = JSONArray(text.substring(text.indexOf('['), text.lastIndexOf(']') + 1))
         check(array.length() in 1..MAX_STEPS) { "FURY rejected a mission with an invalid number of steps." }
@@ -640,6 +727,7 @@ object Missions {
                 }
             }
         }
+        recordLearning(context, id, passed, if (passed) "" else "REVIEW_FAILED")
         val goalLine = goal.take(120)
         report(
             context, id,
