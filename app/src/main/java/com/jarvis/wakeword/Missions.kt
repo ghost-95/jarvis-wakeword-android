@@ -58,11 +58,29 @@ object Missions {
         log.put("${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())}  $line")
     }
 
+    private fun event(task: JSONObject, type: String, message: String, stepIndex: Int = -1) {
+        val events = task.optJSONArray("events") ?: JSONArray().also { task.put("events", it) }
+        val item = JSONObject()
+            .put("timestamp", System.currentTimeMillis())
+            .put("type", type)
+            .put("message", message.take(500))
+        if (stepIndex >= 0) {
+            item.put("step", stepIndex + 1)
+            val steps = task.optJSONArray("steps")
+            if (steps != null && stepIndex < steps.length()) {
+                item.put("specialistId", steps.optJSONObject(stepIndex)?.optString("specialistId").orEmpty())
+            }
+        }
+        events.put(item)
+        while (events.length() > 100) events.remove(0)
+    }
+
     @Synchronized
     fun create(context: Context, goal: String, auto: Boolean = false) {
         val task = JSONObject().put("id", System.currentTimeMillis()).put("goal", goal.take(1000))
             .put("status", "PENDING").put("steps", JSONArray()).put("auto", auto)
         log(task, "Created")
+        event(task, "MISSION_CREATED", "Mission created")
         write(context, all(context) + task)
         start(context)
     }
@@ -263,8 +281,14 @@ object Missions {
                 val step = steps.getJSONObject(i)
                 if (step.optString("status") == "DONE") continue
                 progress(context, id) {
-                    it.getJSONArray("steps").getJSONObject(i).put("status", "RUNNING")
+                    val current = it.getJSONArray("steps").getJSONObject(i)
+                    current.put("status", "RUNNING")
+                        .put("startedAt", System.currentTimeMillis())
+                    current.remove("finishedAt")
+                    current.remove("durationMs")
+                    current.remove("error")
                     log(it, "${step.getString("agent")}: ${step.getString("task")}")
+                    event(it, "STEP_STARTED", step.optString("task"), i)
                 }
                 val before = (0 until i).joinToString("\n\n") {
                     "Step ${it + 1} result:\n" + steps.getJSONObject(it).optString("output").take(3000)
@@ -272,10 +296,26 @@ object Missions {
                 try {
                     val output = tested(context, id, i, goal, step, before, began)
                     progress(context, id) {
-                        it.getJSONArray("steps").getJSONObject(i).put("status", "DONE").put("output", output)
+                        val current = it.getJSONArray("steps").getJSONObject(i)
+                        val finished = System.currentTimeMillis()
+                        val started = current.optLong("startedAt", finished)
+                        current.put("status", "DONE")
+                            .put("output", output)
+                            .put("finishedAt", finished)
+                            .put("durationMs", (finished - started).coerceAtLeast(0))
+                        event(it, "STEP_COMPLETED", "Step ${i + 1} completed", i)
                     }
                 } catch (e: Exception) {
-                    progress(context, id) { it.getJSONArray("steps").getJSONObject(i).put("status", "FAILED") }
+                    progress(context, id) {
+                        val current = it.getJSONArray("steps").getJSONObject(i)
+                        val finished = System.currentTimeMillis()
+                        val started = current.optLong("startedAt", finished)
+                        current.put("status", "FAILED")
+                            .put("error", e.message ?: "Unknown step error")
+                            .put("finishedAt", finished)
+                            .put("durationMs", (finished - started).coerceAtLeast(0))
+                        event(it, "STEP_FAILED", e.message ?: "Unknown step error", i)
+                    }
                     throw e
                 }
             }
@@ -285,6 +325,7 @@ object Missions {
             progress(context, id) {
                 it.put("status", "FAILED").put("error", e.message ?: "unknown error")
                 log(it, "Failed: ${e.message}")
+                event(it, "MISSION_FAILED", e.message ?: "Unknown mission error")
             }
             report(context, id, "Task failed", e.message ?: "unknown error")
         }
@@ -446,18 +487,35 @@ object Missions {
         progress(context, id) {
             it.put("result", result).put("verdict", verdict.take(2000))
             if (saved) log(it, "Saved $name in Downloads")
+            val completed = (0 until steps.length()).count {
+                steps.getJSONObject(it).optString("status") == "DONE"
+            }
+            val failed = (0 until steps.length()).count {
+                steps.getJSONObject(it).optString("status") == "FAILED"
+            }
+            val skipped = steps.length() - completed - failed
+            it.put("executionReport", JSONObject()
+                .put("totalSteps", steps.length())
+                .put("completedSteps", completed)
+                .put("failedSteps", failed)
+                .put("skippedSteps", skipped)
+                .put("reviewPassed", passed)
+                .put("generatedAt", System.currentTimeMillis()))
             when {
                 !passed -> {
                     it.put("status", "FAILED").put("error", "Did not pass review. Read the result before using it.")
                     log(it, "REVIEW: failed")
+                    event(it, "MISSION_REVIEW_FAILED", verdict.take(300))
                 }
                 share -> {
                     it.put("status", "WAITING_FOR_APPROVAL").put("approval", hash(result))
                     log(it, "Waiting for your approval before sharing")
+                    event(it, "MISSION_AWAITING_SHARE_APPROVAL", "Work completed; sharing requires approval")
                 }
                 else -> {
                     it.put("status", "COMPLETED")
                     log(it, "REVIEW: passed. Done.")
+                    event(it, "MISSION_COMPLETED", "Mission completed successfully")
                 }
             }
         }
