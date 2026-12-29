@@ -1839,6 +1839,32 @@ class HudActivity : Activity() {
         agents.line("Autopilot Mode", if (auto) "ON" else "OFF", auto) { Autopilot.set(this, !auto); render() }
         agents.flag("Talk-Over Voice Interruption", "talk_over_v2", false)
         agents.flag("Listen When App Opens", "auto_listen", true)
+        val wakeThresholds = floatArrayOf(0.30f, 0.40f, 0.50f)
+        val wakeOptions = arrayOf(
+            "High — more sensitive; TV may trigger it",
+            "Balanced",
+            "Low — fewer false starts"
+        )
+        val wakeThreshold = prefs.getFloat("wake_word_threshold", 0.30f)
+        val wakeChoice = when {
+            wakeThreshold <= 0.35f -> 0
+            wakeThreshold <= 0.45f -> 1
+            else -> 2
+        }
+        agents.line("Wake-word sensitivity", wakeOptions[wakeChoice].substringBefore(" —"), null) {
+            AlertDialog.Builder(this)
+                .setTitle("Wake-word sensitivity")
+                .setSingleChoiceItems(wakeOptions, wakeChoice) { dialog, selected ->
+                    prefs.edit().putFloat("wake_word_threshold", wakeThresholds[selected]).apply()
+                    dialog.dismiss()
+                    if (Guardian.running && !WakeWordService.conversing) {
+                        talk(WakeWordService.ACTION_STANDBY)
+                    }
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
         agents.line("High-Risk Actions", "ALWAYS ASK", null) { open("SECURITY") }
         add(agents, 10)
 

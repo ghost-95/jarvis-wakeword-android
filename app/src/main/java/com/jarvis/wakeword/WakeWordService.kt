@@ -51,6 +51,7 @@ class WakeWordService : Service() {
     private val main = Handler(Looper.getMainLooper())
 
     private var detector: JarvisWakeWord? = null
+    private var detectorThreshold: Float? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var afterSpeech: (() -> Unit)? = null
@@ -228,14 +229,6 @@ class WakeWordService : Service() {
                 startForeground(1, notification)
             }
 
-            if (detector == null) {
-                detector = JarvisWakeWord.Builder(this)
-                    .setModel(JarvisWakeWord.BuiltInModel.HEY_JARVIS)
-                    .setThreshold(0.4f)
-                    .setDebounceMs(2000L)
-                    .build()
-            }
-
             // Only "Turn off" ends the listening for good
             Guardian.want(this, intent?.action != ACTION_STOP)
 
@@ -304,15 +297,39 @@ class WakeWordService : Service() {
         interruptible = false
         afterSpeech = null
         quietOthers(false)
-        note("Waiting for Hey JARVIS")
+        val threshold = wakeThreshold()
+        val sensitivity = when {
+            threshold <= 0.35f -> "high"
+            threshold <= 0.45f -> "balanced"
+            else -> "low"
+        }
+        note("Waiting for Hey JARVIS • $sensitivity sensitivity")
         sendStatus(STATE_STANDBY, "Say Hey JARVIS to begin")
         listenForWakeWord()
+    }
+
+    private fun wakeThreshold() = Brain.prefs(this)
+        .getFloat("wake_word_threshold", 0.3f)
+        .coerceIn(0.2f, 0.8f)
+
+    private fun ensureDetector() {
+        val threshold = wakeThreshold()
+        if (detector == null || detectorThreshold != threshold) {
+            detector?.release()
+            detector = JarvisWakeWord.Builder(this)
+                .setModel(JarvisWakeWord.BuiltInModel.HEY_JARVIS)
+                .setThreshold(threshold)
+                .setDebounceMs(2000L)
+                .build()
+            detectorThreshold = threshold
+        }
     }
 
     private fun listenForWakeWord() {
         if (destroyed) return
 
         try {
+            ensureDetector()
             detector?.start {
                 main.post {
                     if (!destroyed) onWakeWord()
@@ -326,6 +343,7 @@ class WakeWordService : Service() {
 
     /** With voice lock on, only the enrolled voice can wake JARVIS. */
     private fun onWakeWord() {
+        note("Wake word detected")
         if (!SpeakerId.enabled(this)) {
             startTalking()
             return
@@ -981,6 +999,7 @@ class WakeWordService : Service() {
         detector?.stop()
         detector?.release()
         detector = null
+        detectorThreshold = null
 
         super.onDestroy()
     }
