@@ -25,9 +25,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal object KokoroTtsPolicy {
     fun supportsEnglish(text: String, language: String): Boolean {
@@ -248,6 +252,10 @@ internal object KokoroModelInstaller {
 }
 
 internal class KokoroTtsEngine(context: Context) {
+    private companion object {
+        val END_OF_AUDIO = FloatArray(0)
+    }
+
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "JarvisKokoroTts") }
@@ -269,8 +277,9 @@ internal class KokoroTtsEngine(context: Context) {
         val request = generation.incrementAndGet()
         speaking = true
         executor.execute {
-            var renderedSamples = 0L
             var track: AudioTrack? = null
+            var playbackThread: Thread? = null
+            val playbackReady = CountDownLatch(1)
             try {
                 val engine = offlineTts ?: createOfflineTts().also { offlineTts = it }
                 if (request != generation.get()) return@execute
@@ -280,15 +289,18 @@ internal class KokoroTtsEngine(context: Context) {
                 synchronized(trackLock) { currentTrack = audioTrack }
                 audioTrack.play()
 
-                for (chunk in splitIntoChunks(text, 240)) {
-                    if (request != generation.get()) return@execute
-                    var writeFailure: Exception? = null
-                    val audio = engine.generateWithCallback(chunk, 0, 1.0f) { samples ->
-                        if (request != generation.get()) return@generateWithCallback 0
-                        try {
+                val audioQueue = ArrayBlockingQueue<FloatArray>(3)
+                val playbackFailure = AtomicReference<Exception?>()
+                val playedSamples = AtomicLong()
+                val player = Thread({
+                    try {
+                        playbackReady.await()
+                        while (request == generation.get()) {
+                            val samples = audioQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                            if (samples === END_OF_AUDIO) break
                             var offset = 0
                             while (offset < samples.size) {
-                                if (request != generation.get()) return@generateWithCallback 0
+                                if (request != generation.get()) return@Thread
                                 val written = audioTrack.write(
                                     samples,
                                     offset,
@@ -299,19 +311,50 @@ internal class KokoroTtsEngine(context: Context) {
                                     throw IOException("Audio playback stopped unexpectedly.")
                                 }
                                 offset += written
+                                playedSamples.addAndGet(written.toLong())
                             }
-                            1
-                        } catch (e: Exception) {
-                            writeFailure = e
+                        }
+                    } catch (e: Exception) {
+                        if (request == generation.get()) playbackFailure.compareAndSet(null, e)
+                    }
+                }, "JarvisKokoroPlayback")
+                playbackThread = player
+                player.start()
+
+                for (chunk in splitIntoChunks(text, 1_000)) {
+                    if (request != generation.get()) return@execute
+                    val audio = engine.generateWithCallback(chunk, 0, 1.0f) { samples ->
+                        if (request != generation.get()) return@generateWithCallback 0
+                        if (playbackFailure.get() != null) return@generateWithCallback 0
+                        try {
+                            while (request == generation.get()) {
+                                if (playbackFailure.get() != null) return@generateWithCallback 0
+                                if (audioQueue.offer(samples, 100, TimeUnit.MILLISECONDS)) {
+                                    if (audioQueue.size >= 2) playbackReady.countDown()
+                                    return@generateWithCallback 1
+                                }
+                            }
+                            0
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
                             0
                         }
                     }
-                    writeFailure?.let { throw it }
+                    playbackFailure.get()?.let { throw it }
                     if (audio.samples.isEmpty()) throw IOException("Kokoro generated no audio.")
-                    renderedSamples += audio.samples.size
                 }
 
                 if (request != generation.get()) return@execute
+                playbackReady.countDown()
+                playbackFailure.get()?.let { throw it }
+                while (request == generation.get() &&
+                    !audioQueue.offer(END_OF_AUDIO, 100, TimeUnit.MILLISECONDS)
+                ) {
+                    playbackFailure.get()?.let { throw it }
+                }
+                player.join()
+                playbackFailure.get()?.let { throw it }
+                val renderedSamples = playedSamples.get()
                 if (renderedSamples <= 0L) throw IOException("Kokoro generated no audio.")
                 val timeout = SystemClock.elapsedRealtime() +
                     maxOf(5_000L, renderedSamples * 1_000L / sampleRate + 2_000L)
@@ -331,6 +374,18 @@ internal class KokoroTtsEngine(context: Context) {
                     main.post { if (request == generation.get()) onError(e) }
                 }
             } finally {
+                playbackReady.countDown()
+                playbackThread?.let { player ->
+                    if (player.isAlive) {
+                        track?.let(::releaseTrack)
+                        player.interrupt()
+                        try {
+                            player.join(1_000)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        }
+                    }
+                }
                 track?.let(::releaseTrack)
                 if (request == generation.get()) speaking = false
             }
@@ -373,7 +428,8 @@ internal class KokoroTtsEngine(context: Context) {
                     numThreads = 4,
                     provider = "cpu"
                 ),
-                maxNumSentences = 1
+                maxNumSentences = 1,
+                silenceScale = 0.15f
             )
         )
     }
