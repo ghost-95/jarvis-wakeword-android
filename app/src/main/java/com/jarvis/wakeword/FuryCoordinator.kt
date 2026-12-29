@@ -139,7 +139,8 @@ object FuryCoordinator {
         Regex("\\b(send|message|email|call|post|publish|share)\\b"),
         Regex("\\b(pay|purchase|buy|order|transfer|spend|withdraw)\\b"),
         Regex("\\b(install|uninstall|merge|deploy|release)\\b"),
-        Regex("\\b(password|credential|security setting|permission change)\\b")
+        Regex("\\b(password|credential|security setting|permission change)\\b"),
+        Regex("\\b(cancel|delete|remove)\\s+(?:all\\s+)?(?:my\\s+)?reminders?\\b")
     )
 
     /** Bridges existing mission roles to the new specialist identities. */

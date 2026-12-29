@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
 
 /**
- * Autonomous tasks: plan, ask you, work, test, fix, deliver. Nothing runs without your permission. The model only chooses between
- * searching and thinking. It cannot send, delete, install or spend anything.
+ * Autonomous mission engine: plan, obtain explicit permission, execute, test and report.
+ * Device actions are single-attempt operations. An uncertain outcome is never replayed automatically.
  */
 object Missions {
 
@@ -104,6 +104,24 @@ object Missions {
     fun resume(context: Context, id: Long) {
         update(context, id) {
             val steps = it.getJSONArray("steps")
+            val uncertain = (0 until steps.length()).filter { index ->
+                val step = steps.getJSONObject(index)
+                step.optString("status") == "ACTION_UNCERTAIN" ||
+                    (step.optString("status") == "RUNNING" &&
+                        step.optString("tool") in setOf("phone", "reminder"))
+            }
+            if (uncertain.isNotEmpty()) {
+                uncertain.forEach { index ->
+                    steps.getJSONObject(index)
+                        .put("status", "ACTION_UNCERTAIN")
+                        .put("recoveryStatus", "MANUAL_REVIEW_REQUIRED")
+                }
+                it.put("status", "FAILED").put("allowed", false)
+                    .put("error", "A device action may already have happened. Check the phone before retrying.")
+                log(it, "Recovery blocked: uncertain device action(s) ${uncertain.joinToString { (it + 1).toString() }}")
+                event(it, "DEVICE_ACTION_REVIEW_REQUIRED", "Possible prior device action will not be replayed")
+                return@update
+            }
             val failed = (0 until steps.length()).filter {
                 steps.getJSONObject(it).optString("status") == "FAILED"
             }
@@ -282,7 +300,29 @@ object Missions {
     private fun run(context: Context, id: Long) {
         val began = System.currentTimeMillis()
         try {
-            val goal = get(context, id)!!.getString("goal")
+            val initial = get(context, id) ?: return
+            val initialSteps = initial.optJSONArray("steps") ?: JSONArray()
+            val interrupted = (0 until initialSteps.length()).filter { index ->
+                val step = initialSteps.getJSONObject(index)
+                step.optString("status") == "RUNNING" &&
+                    step.optString("tool") in setOf("phone", "reminder")
+            }
+            if (interrupted.isNotEmpty()) {
+                update(context, id) { task ->
+                    val steps = task.getJSONArray("steps")
+                    interrupted.forEach { index ->
+                        steps.getJSONObject(index)
+                            .put("status", "ACTION_UNCERTAIN")
+                            .put("recoveryStatus", "MANUAL_REVIEW_REQUIRED")
+                    }
+                    task.put("allowed", false)
+                        .put("error", "A device action was interrupted. Check whether it happened before retrying.")
+                    event(task, "DEVICE_ACTION_REVIEW_REQUIRED", "Interrupted device action was not replayed")
+                    log(task, "Execution stopped safely; manual device-state check required")
+                }
+                throw Exception("A phone or reminder action may already have happened. JARVIS did not repeat it; check the device first.")
+            }
+            val goal = initial.getString("goal")
             if (get(context, id)!!.getJSONArray("steps").length() == 0) {
                 progress(context, id) { it.put("status", "PLANNING"); log(it, "Planning") }
                 val steps = retry(context, id, "Planning") { plan(context, goal) }
@@ -391,22 +431,33 @@ object Missions {
                                 val finished = System.currentTimeMillis()
                                 val started = current.optLong("startedAt", finished)
                                 val message = reason.message ?: "Unknown step error"
-                                current.put("status", "FAILED")
+                                val deviceAction = current.optString("tool") in setOf("phone", "reminder")
+                                current.put("status", if (deviceAction) "ACTION_UNCERTAIN" else "FAILED")
                                     .put("error", message)
-                                    .put("recoveryStatus", "AWAITING_USER_DECISION")
+                                    .put("recoveryStatus", if (deviceAction) "MANUAL_REVIEW_REQUIRED" else "AWAITING_USER_DECISION")
                                     .put("failedSpecialist", current.optString("specialistId"))
                                     .put("finishedAt", finished)
                                     .put("durationMs", (finished - started).coerceAtLeast(0))
-                                event(it, "STEP_FAILED", message, index)
                                 event(
                                     it,
-                                    "RECOVERY_AVAILABLE",
-                                    "A bounded, user-authorized retry is available",
+                                    if (deviceAction) "DEVICE_ACTION_REVIEW_REQUIRED" else "STEP_FAILED",
+                                    message,
                                     index
                                 )
+                                if (!deviceAction) {
+                                    event(
+                                        it,
+                                        "RECOVERY_AVAILABLE",
+                                        "A bounded, user-authorized retry is available",
+                                        index
+                                    )
+                                }
                                 log(
                                     it,
-                                    "Recovery available for step ${index + 1}; completed steps will be preserved"
+                                    if (deviceAction)
+                                        "Device action outcome uncertain; automatic retry blocked"
+                                    else
+                                        "Recovery available for step ${index + 1}; completed steps will be preserved"
                                 )
                             }
                             if (batchFailure == null) batchFailure = reason
@@ -702,6 +753,23 @@ object Missions {
     private fun tested(
         context: Context, id: Long, index: Int, goal: String, step: JSONObject, before: String, began: Long
     ): String {
+        // Phone and reminder tools can change real device state. Execute exactly once:
+        // never retry because a text evaluator disagrees with the returned confirmation.
+        if (step.optString("tool") in setOf("phone", "reminder")) {
+            val output = execute(context, goal, step, before)
+            if (output.trim().length < 20 ||
+                Regex("could not|couldn't|not recognized|blocked|failed", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(output)
+            ) {
+                throw Exception("Device action did not return a reliable confirmation. Check the device before retrying. ${output.take(250)}")
+            }
+            recordStepOutcome(context, id, index, step, true)
+            progress(context, id) {
+                log(it, "Device action returned confirmation; no repeat or text-based retry performed")
+            }
+            return output
+        }
+
         var feedback = ""
         for (attempt in 1..MAX_TRIES) {
             val output = retry(context, id, "Step ${index + 1}") { execute(context, goal, step, before + feedback) }

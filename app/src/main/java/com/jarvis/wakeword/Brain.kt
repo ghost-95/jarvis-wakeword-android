@@ -313,19 +313,38 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 "^(?:please )?(?:suggest (?:some )?upgrades|check for upgrades)",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(message)
+            // A yes or no answers the action the AI is waiting to do
+            val approved = AgentTools.approval(if (file == null) message else "").takeIf { file == null }
+            val planned = approved == null && file == null && specialist == null &&
+                AgentTools.needsPlanning(message) && AgentTools.ready(context)
+            fun agent(): String {
+                val (reply, links) = AgentTools.run(
+                    context, PERSONA, message, history.map { it.first to it.second },
+                    { search(context, it) },
+                    { name, key, body ->
+                        post("https://generativelanguage.googleapis.com/v1beta/models/$name:generateContent",
+                            body, "x-goog-api-key" to key)
+                    }
+                )
+                sources = links
+                use("CORE")
+                return reply
+            }
             // Checked first so "find my location" is not sent to web search
-            val growth = if (file == null) {
+            val growth = if (file == null && approved == null && !planned) {
                 SkillFactory.handle(context, message) ?: AppBuilder.handle(context, message) ?: Scouts.handle(context, message) ?: Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Environment.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
-            val custom = if (file == null) Daily.custom(context, message) else null
+            val custom = if (file == null && approved == null && !planned) Daily.custom(context, message) else null
             val mail = Regex("^(?:please )?(?:write |draft |send )?(?:an )?e?mail to (\\S+@\\S+?) (?:about|saying) (.+)", RegexOption.IGNORE_CASE)
                 .find(message.trim())
             val trip = Regex("^(?:please )?plan (?:a |my )?trip to (.+)", RegexOption.IGNORE_CASE)
                 .find(message.trim())
-            val routine = if (file == null) More.steps(context, message) else null
+            val routine = if (file == null && approved == null && !planned) More.steps(context, message) else null
             when {
+                approved != null -> approved
+                planned -> agent()
                 file == null && Regex("^(?:(?:turn on|switch on|switch to|enable) )?(?:the )?online(?: mode)?(?: on)?$|^go online$")
                     .matches(spoken) -> {
                     prefs(context).edit().putBoolean("offline", false).apply()
@@ -610,7 +629,8 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 else -> Extras.handle(context, message)?.let { use(it.first); it.second }
                     ?: Reminders.handle(context, message).by("CHRONOS")
                     ?: PhoneTools.handle(context, message).by("DEVICE")
-                    ?: run {
+                    ?: if (specialist == null && AgentTools.relevant(message) &&
+                        AgentTools.ready(context)) agent() else run {
                         val canSearch = !Offline.active(context) &&
                             !prefs(context).getString("tavily", "").isNullOrBlank()
                         var query = message.takeIf { canSearch && needsWeb(it) }

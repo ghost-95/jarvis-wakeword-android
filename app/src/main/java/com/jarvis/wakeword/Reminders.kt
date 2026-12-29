@@ -80,6 +80,31 @@ object Reminders {
         return "I will remind you ${format(time.timeInMillis)}: $task."
     }
 
+    /** Sets a reminder for an exact time. */
+    fun add(context: Context, task: String, time: Long): String {
+        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+        val all = load(context)
+        all.add(JSONObject().put("id", id).put("time", time).put("text", task))
+        store(context, all)
+        schedule(context, id, time)
+        return "I will remind you ${format(time)}: $task."
+    }
+
+    /** The id and a description of each reminder that contains these words. */
+    fun matching(context: Context, words: String): List<Pair<Int, String>> = load(context)
+        .filter { it.getString("text").contains(words.trim(), true) }
+        .map { it.getInt("id") to "${it.getString("text")} ${format(it.getLong("time"))}" }
+
+    fun remove(context: Context, ids: Set<Int>): Int {
+        val all = load(context)
+        val found = all.filter { it.getInt("id") in ids }
+        val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        found.forEach { manager.cancel(pending(context, it.getInt("id"))) }
+        all.removeAll(found)
+        store(context, all)
+        return found.size
+    }
+
     fun list(context: Context): String {
         val all = load(context).sortedBy { it.getLong("time") }
         if (all.isEmpty()) return "You have no reminders."
