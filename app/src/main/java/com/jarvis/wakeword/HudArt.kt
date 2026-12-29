@@ -124,11 +124,11 @@ class ArtView(
     private fun label(canvas: Canvas, item: ArtLabel) {
         paint.style = Paint.Style.FILL
         paint.typeface = Typeface.create("sans-serif-condensed", if (item.bold) Typeface.BOLD else Typeface.NORMAL)
-        paint.textSize = item.size * k
+        paint.textSize = item.size * k * 1.16f
         paint.textAlign = Paint.Align.LEFT
         val lines = item.text.split("\n")
         val widest = lines.maxOf { paint.measureText(it) }
-        val line = item.size * 1.22f * k
+        val line = item.size * 1.30f * k
         var x = (item.x - left) * k - when (item.align) { 0 -> widest / 2; 1 -> widest; else -> 0f }
         x = x.coerceIn(4 * k, maxOf(4 * k, width - widest - 4 * k))
         val y = (item.y - top) * k

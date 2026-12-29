@@ -43,15 +43,18 @@ class HudActivity : Activity() {
     companion object {
         var visible = false
         /** Five tabs. Every screen sits under one of them. */
+        /** Five phone-first destinations. Secondary tools remain in the Agents hub and drawer. */
         private val GROUPS = linkedMapOf(
             "HOME" to listOf("HOME"),
-            "CHAT" to listOf("CHAT", "VOICE", "SEARCH"),
-            "TASKS" to listOf("MISSIONS", "VORTEX", "FINANCE", "GRAPH", "CODE LAB"),
-            "SPORTS" to listOf("SPORTS"),
-            "SETTINGS" to listOf("SETTINGS", "SECURITY", "MEMORY", "SKILLS"))
+            "AGENTS" to listOf("AGENTS", "SEARCH", "MISSIONS", "VORTEX", "SECURITY", "GRAPH", "MEMORY", "SKILLS", "CODE LAB", "SPORTS"),
+            "COMMUNICATION" to listOf("CHAT", "VOICE"),
+            "FINANCIAL" to listOf("FINANCE"),
+            "SETTINGS" to listOf("SETTINGS"))
         private val TABS = GROUPS.values.flatten()
-        private val NAMES = mapOf("VOICE" to "VOICE", "CHAT" to "CHAT", "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
-            "GRAPH" to "GRAPH", "SECURITY" to "SECURITY")
+        private val NAMES = mapOf(
+            "AGENTS" to "AGENTS", "VOICE" to "VOICE", "CHAT" to "CHAT",
+            "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
+            "GRAPH" to "KNOWLEDGE GRAPH", "SECURITY" to "SECURITY")
         private val quotes = LinkedHashMap<String, String>()
         private var quotesAt = 0L
         private var report: Startup.Report? = null
@@ -437,11 +440,14 @@ class HudActivity : Activity() {
     private fun text(value: String, size: Float = 13f, color: String = HudDesign.WHITE, bold: Boolean = false) =
         TextView(this).apply {
             text = value
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * 1.18f)
             setTextColor(argb(color))
             typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
             includeFontPadding = false
-            setLineSpacing(3 * k, 1f)
+            setHorizontallyScrolling(false)
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
+            setLineSpacing(4 * k, 1.04f)
         }
 
     private fun shape(fill: String, border: String, radius: Number = 10, width: Float = 1.3f) =
@@ -457,8 +463,16 @@ class HudActivity : Activity() {
     )).apply { setLayerInset(1, u(3), u(3), u(3), u(3)) }
 
     private fun row(vararg views: View, gap: Int = 10) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.TOP
+        clipChildren = false
+        clipToPadding = false
+        isBaselineAligned = false
         views.forEachIndexed { i, view ->
-            addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (i > 0) marginStart = u(gap) })
+            view.minimumWidth = 0
+            addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (i > 0) marginStart = u(gap)
+            })
         }
     }
 
@@ -486,13 +500,13 @@ class HudActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = shape(fill, border)
             setPadding(u(13), u(12), u(13), u(13))
-            val head = text(title, 14.5f, HudDesign.WHITE, true)
+            val head = text(title, 15.5f, HudDesign.WHITE, true)
             if (mark.isEmpty()) addView(head) else addView(LinearLayout(this@HudActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(icon(mark, accent, 24))
                 addView(head, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(9) })
             })
-            addView(text(value, 11.8f, "#9DB2C4").apply { setPadding(0, u(7), 0, 0) })
+            addView(text(value, 13.2f, "#9DB2C4").apply { setPadding(0, u(7), 0, 0) })
             if (click != null) setOnClickListener { click() }
         }
 
@@ -501,7 +515,7 @@ class HudActivity : Activity() {
         background = shape("#101F30", "#2C4A62", 9)
         setPadding(u(12), u(13), u(8), u(13))
         addView(icon(mark, color, 22))
-        addView(text(title, 13.5f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(10) })
+        addView(text(title, 14.5f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(10) })
         setOnClickListener { click() }
     }
 
@@ -510,7 +524,7 @@ class HudActivity : Activity() {
         val line = LinearLayout(this).apply { setPadding(u(18), 0, u(18), 0) }
         items.forEach { (name, click) ->
             val warn = name.startsWith("End") || name.startsWith("Reject") || name.startsWith("Deny") || name.startsWith("Stop")
-            line.addView(text(if (bracket) "[ ${name.uppercase()} ]" else name.uppercase(), 12f,
+            line.addView(text(if (bracket) "[ ${name.uppercase()} ]" else name.uppercase(), 13.5f,
                 if (warn) HudDesign.RED else "#C9DCEC").apply {
                 background = shape(if (warn) "#2A1420" else "#101F30", if (warn) "#8A3346" else "#2C4A62", 6)
                 setPadding(u(11), u(10), u(11), u(10))
@@ -523,7 +537,7 @@ class HudActivity : Activity() {
     private fun result() {
         val answer = answers[tab] ?: return
         if (tab == "CODE LAB" || tab == "CHAT") return
-        val view = text(answer, 13.5f).apply {
+        val view = text(answer, 14.5f).apply {
             background = shape("#0B1928", "#3C86A8", 12)
             setPadding(u(15), u(14), u(15), u(14))
             setTextIsSelectable(true)
@@ -536,7 +550,7 @@ class HudActivity : Activity() {
         setText(start)
         hint = hintText
         setSingleLine(true)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 16 * k)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 17.5f * k)
         setTextColor(argb(HudDesign.WHITE))
         setHintTextColor(argb("#7690A6"))
         background = null
@@ -552,14 +566,14 @@ class HudActivity : Activity() {
         window.statusBarColor = argb("#0A1420")
         window.navigationBarColor = argb("#070E18")
 
-        title = text("J.A.R.V.I.S.", 26f, "#8FE9FF").apply {
+        title = text("J.A.R.V.I.S.", 28f, "#8FE9FF").apply {
             gravity = Gravity.CENTER
             typeface = resources.getFont(R.font.orbitron)
             letterSpacing = 0.06f
             setShadowLayer(14 * k, 0f, 0f, argb("#2FCBFF"))
             setSingleLine(true)
         }
-        subtitle = text("", 11.5f, "#8FA6BA").apply { gravity = Gravity.CENTER; setSingleLine(true) }
+        subtitle = text("", 12.5f, "#8FA6BA").apply { gravity = Gravity.CENTER; setSingleLine(true) }
         rightButton = FrameLayout(this)
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -576,11 +590,19 @@ class HudActivity : Activity() {
         }
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, u(18))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(0, 0, 0, u(24))
         }
-        scroll = ScrollView(this).apply { addView(body); isVerticalScrollBarEnabled = false }
+        scroll = ScrollView(this).apply {
+            addView(body)
+            isVerticalScrollBarEnabled = false
+            isFillViewport = true
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        }
         input = field("", "").apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 14 * k)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f * k)
             background = shape("#152537", "#34536B", 26)
             setPadding(u(18), u(14), u(14), u(14))
             imeOptions = EditorInfo.IME_ACTION_SEND
@@ -603,11 +625,12 @@ class HudActivity : Activity() {
         }
         val screenView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
             addView(header)
             addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
-            addView(tabs)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             fileChip = text("", 12.5f, "#8FE9FF").apply {
                 visibility = View.GONE
@@ -615,7 +638,9 @@ class HudActivity : Activity() {
                 setOnClickListener { attach(null) }
             }
             addView(fileChip)
-            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(18), u(6), u(18), u(8)) })
+            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(5)) })
+            // Primary navigation stays at the bottom, where it is reachable by thumb.
+            addView(tabs, LinearLayout.LayoutParams(-1, -2))
         }
         root = FrameLayout(this).apply {
             setBackgroundColor(argb("#070E19"))
@@ -721,35 +746,55 @@ class HudActivity : Activity() {
 
     private fun drawTabs(missions: List<JSONObject>) {
         tabs.removeAllViews()
-        val group = GROUPS.entries.first { tab in it.value }
-        val main = LinearLayout(this)
-        GROUPS.forEach { (name, pages) ->
-            val on = name == group.key
-            main.addView(text(name, 11.5f, if (on) "#8FE9FF" else "#9AB0C4", on).apply {
+        tabs.orientation = LinearLayout.HORIZONTAL
+        tabs.gravity = Gravity.CENTER
+        tabs.setPadding(u(5), u(7), u(5), u(7))
+        tabs.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(argb("#151D32"), argb("#0B1423"))
+        ).apply {
+            cornerRadii = floatArrayOf(u(17).toFloat(), u(17).toFloat(), u(17).toFloat(), u(17).toFloat(),
+                0f, 0f, 0f, 0f)
+            setStroke(maxOf(1, u(1)), argb("#344B70"))
+        }
+
+        val destinations = listOf(
+            Triple("HOME", "⌂", "HOME"),
+            Triple("AGENTS", "✧", "AGENTS"),
+            Triple("COMMUNICATION", "◉", "TALK"),
+            Triple("FINANCIAL", "⌁", "FINANCE"),
+            Triple("SETTINGS", "⚙", "SYSTEM")
+        )
+        val selectedGroup = GROUPS.entries.firstOrNull { tab in it.value }?.key ?: "HOME"
+
+        destinations.forEach { (destination, glyph, label) ->
+            val selected = destination == selectedGroup
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setSingleLine(true)
-                background = if (on) shape("#12354A", "#4FD8FF", 18, 1.8f) else shape("#0F1E2E", "#263E53", 18)
-                setPadding(u(2), u(11), u(2), u(11))
-                setOnClickListener { open(pages.first()) }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(3); marginEnd = u(3) })
-        }
-        tabs.addView(main, LinearLayout.LayoutParams(-1, -2))
-        if (group.value.size < 2) return
-        val inner = LinearLayout(this)
-        group.value.forEach { name ->
-            val on = name == tab
-            val chip = text(NAMES[name] ?: name, 11.5f, if (on) "#04131C" else "#9AB0C4", on).apply {
-                background = if (on) shape("#63DCFF", "#A8EEFF", 14) else shape("#0F1E2E", "#263E53", 14)
-                setPadding(u(13), u(7), u(13), u(7))
-                setOnClickListener { open(name) }
+                setPadding(u(2), u(4), u(2), u(3))
+                isClickable = true
+                isFocusable = true
+                background = if (selected) shape("#202B49", "#6C78C8", 12, 1.2f)
+                    else shape("#00000000", "#00000000", 12, 0f)
+                addView(text(glyph, 22f, if (selected) "#A8E9FF" else "#8295B5", selected).apply {
+                    gravity = Gravity.CENTER
+                }, LinearLayout.LayoutParams(-1, u(28)))
+                addView(text(label, 10.5f, if (selected) "#D9F6FF" else "#8FA2BC", selected).apply {
+                    gravity = Gravity.CENTER
+                    setSingleLine(true)
+                }, LinearLayout.LayoutParams(-1, u(19)))
+                contentDescription = label
+                setOnClickListener {
+                    val destinationPages = GROUPS[destination] ?: return@setOnClickListener
+                    open(destinationPages.first())
+                }
             }
-            inner.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = u(8) })
+            tabs.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = u(2)
+                marginEnd = u(2)
+            })
         }
-        tabs.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(u(3), u(8), u(3), 0)
-            addView(inner)
-        }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun corner() {
@@ -791,6 +836,7 @@ class HudActivity : Activity() {
         drawTabs(missions)
         when (tab) {
             "HOME" -> home(missions)
+            "AGENTS" -> agentsScreen()
             "SPORTS" -> sportsScreen()
             "VORTEX" -> vortexScreen(missions)
             "CHAT" -> chatScreen()
@@ -869,6 +915,37 @@ class HudActivity : Activity() {
     }
 
     // ---------- screens ----------
+
+    /*** Specialist directory. Each card opens the existing working feature screen. */
+    private fun agentsScreen() {
+        subtitle.text = "THE NETWORK • SPECIALIST SYSTEMS"
+        add(card("THE NETWORK", "Seven focused systems. JARVIS coordinates them and routes work to the right specialist.",
+            "spark", "#B7A7FF", "#15172B", "#514A85"), 5)
+        add(row(
+            card("FRIDAY", "Voice, speech and hands-free communication", "chat", "#8FE9FF") { open("VOICE") },
+            card("XAVIER", "Research, universal search and verification", "search", "#B9A7FF") { open("SEARCH") }
+        ), 9)
+        add(row(
+            card("ROCKET", "Coding, engineering and app development", "code", "#83DCCB") { open("CODE LAB") },
+            card("ULTRON", "Security, permissions and system monitoring", "shield", "#F0A0B7") { open("SECURITY") }
+        ), 9)
+        add(row(
+            card("FURY", "Missions, planning and automation", "target", "#F1C77C") { open("MISSIONS") },
+            card("VISION", "Knowledge, memory and relationships", "brain", "#A9B8FF") { open("MEMORY") }
+        ), 9)
+        add(card("STRANGE", "Financial intelligence, markets and watchlists",
+            "trend", "#D6B5FF") { open("FINANCE") }, 9)
+        add(card("MORE SYSTEM TOOLS", "Knowledge graph, sports tracking, skills and the Vortex remain available here.",
+            "spark", "#8FE9FF") { open("GRAPH") }, 10)
+        add(row(
+            card("Knowledge Graph", "Explore linked information", "trend") { open("GRAPH") },
+            card("Sports", "Matches and scorecards", "trend") { open("SPORTS") }
+        ), 9)
+        add(row(
+            card("Skills", "Installed capabilities", "spark") { open("SKILLS") },
+            card("Vortex", "Background automation", "swirl") { open("VORTEX") }
+        ), 9)
+    }
 
     private fun home(missions: List<JSONObject>) {
         subtitle.text = "AUTONOMOUS ORCHESTRATION SYSTEM • V3.9"
@@ -1477,7 +1554,7 @@ class HudActivity : Activity() {
             strip.setSpan(ForegroundColorSpan(argb(if (change.startsWith("-")) HudDesign.RED else HudDesign.GREEN)),
                 start, strip.length, 0)
         }
-        add(text("", 12f, "#C9DCEC").apply {
+        add(text("", 13.5f, "#C9DCEC").apply {
             text = if (strip.isNotEmpty()) strip
                 else if (Vault.has(context, "finnhub")) "Loading share prices…" else "Add a Finnhub key for live share prices"
             gravity = Gravity.CENTER
@@ -1729,7 +1806,7 @@ class HudActivity : Activity() {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, u(10), 0, u(10))
-                addView(text("$name: [ $value ]", 12.5f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text("$name: [ $value ]", 13.5f), LinearLayout.LayoutParams(0, -2, 1f))
                 if (on != null) addView(FrameLayout(context).apply {
                     background = shape(if (on) "#1E6C8C" else "#1B2A3A", if (on) "#6FE0FF" else "#41566A", 11)
                     addView(View(context).apply { this.background = shape(if (on) "#C8F6FF" else "#8AA0B4", "#FFFFFF", 9) },
