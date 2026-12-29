@@ -226,9 +226,40 @@ private fun FinanceTab() = LazyColumn(Modifier.fillMaxSize(), ContentPadding(16.
 private fun SystemTab() {
     var rate by remember { mutableStateOf(1.0f) }
     var sens by remember { mutableStateOf(0.65f) }
-    LazyColumn(Modifier.fillMaxSize(), ContentPadding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         item { NeuralOrb(JColors.Cyan, JColors.Emerald, 160.dp) }
-        item { GlassCard { Text("STT: Vosk Local • TTS: Kokoro-82M (sid=26)", color = JColors.Cyan, fontSize = 12.sp); Slider(rate, { rate = it }, valueRange = 0.7f..1.4f) } }
-        item { GlassCard { Text("Wake Sensitivity: ${"%.2f".format(sens)}", color = JColors.Text, fontSize = 12.sp); Slider(sens, { sens = it }, valueRange = 0.2f..0.95f) } }
+        item {
+            GlassCard {
+                Text(
+                    text = "STT: Vosk Local • TTS: Kokoro-82M (sid=26)",
+                    color = JColors.Cyan,
+                    fontSize = 12.sp
+                )
+                Slider(
+                    value = rate,
+                    onValueChange = { rate = it },
+                    valueRange = 0.7f..1.4f
+                )
+            }
+        }
+        item {
+            GlassCard {
+                Text(
+                    text = "Wake Sensitivity: %.2f".format(sens),
+                    color = JColors.Text,
+                    fontSize = 12.sp
+                )
+                Slider(
+                    value = sens,
+                    onValueChange = { sens = it },
+                    valueRange = 0.2f..0.95f
+                )
+            }
+        }
     }
 }
