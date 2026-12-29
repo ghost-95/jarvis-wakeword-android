@@ -313,13 +313,14 @@ object Missions {
                     event(it, "STEP_STARTED", step.optString("task"), i)
                 }
                 val dependencies = step.optJSONArray("dependsOn") ?: JSONArray()
-                val before = (0 until dependencies.length()).joinToString("
-
-") { dependencyIndex ->
+                val before = (0 until dependencies.length()).joinToString(
+                    System.lineSeparator() + System.lineSeparator()
+                ) { dependencyIndex ->
                     val dependencyNumber = dependencies.getInt(dependencyIndex)
                     val dependencyStep = steps.getJSONObject(dependencyNumber - 1)
-                    "Step $dependencyNumber result (${dependencyStep.optString("specialistId")}):
-" +
+                    "Step $dependencyNumber result (" +
+                        dependencyStep.optString("specialistId") + "):" +
+                        System.lineSeparator() +
                         dependencyStep.optString("output").take(3000)
                 }
                 try {
