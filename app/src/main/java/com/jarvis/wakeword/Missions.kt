@@ -16,6 +16,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Executors
 
 /**
  * Autonomous tasks: plan, ask you, work, test, fix, deliver. Nothing runs without your permission. The model only chooses between
@@ -296,64 +297,123 @@ object Missions {
             progress(context, id) { it.put("status", "RUNNING") }
 
             val count = get(context, id)!!.getJSONArray("steps").length()
-            for (i in 0 until count) {
-                if (stopped(context, id)) return
-                if (System.currentTimeMillis() - began > MAX_MILLIS) throw Exception("Time limit of 10 minutes reached")
-                val steps = get(context, id)!!.getJSONArray("steps")
-                val step = steps.getJSONObject(i)
-                if (step.optString("status") == "DONE") continue
-                progress(context, id) {
-                    val current = it.getJSONArray("steps").getJSONObject(i)
-                    current.put("status", "RUNNING")
-                        .put("startedAt", System.currentTimeMillis())
-                    current.remove("finishedAt")
-                    current.remove("durationMs")
-                    current.remove("error")
-                    log(it, "${step.getString("agent")}: ${step.getString("task")}")
-                    event(it, "STEP_STARTED", step.optString("task"), i)
-                }
-                val dependencies = step.optJSONArray("dependsOn") ?: JSONArray()
-                val before = (0 until dependencies.length()).joinToString(
-                    System.lineSeparator() + System.lineSeparator()
-                ) { dependencyIndex ->
-                    val dependencyNumber = dependencies.getInt(dependencyIndex)
-                    val dependencyStep = steps.getJSONObject(dependencyNumber - 1)
-                    "Step $dependencyNumber result (" +
-                        dependencyStep.optString("specialistId") + "):" +
-                        System.lineSeparator() +
-                        dependencyStep.optString("output").take(3000)
-                }
-                try {
-                    val output = tested(context, id, i, goal, step, before, began)
-                    progress(context, id) {
-                        val current = it.getJSONArray("steps").getJSONObject(i)
-                        val finished = System.currentTimeMillis()
-                        val started = current.optLong("startedAt", finished)
-                        current.put("status", "DONE")
-                            .put("output", output)
-                            .put("finishedAt", finished)
-                            .put("durationMs", (finished - started).coerceAtLeast(0))
-                        event(it, "STEP_COMPLETED", "Step ${i + 1} completed", i)
+            val executor = Executors.newFixedThreadPool(2)
+            try {
+                while (true) {
+                    if (stopped(context, id)) return
+                    if (System.currentTimeMillis() - began > MAX_MILLIS) {
+                        throw Exception("Time limit of 10 minutes reached")
                     }
-                } catch (e: Exception) {
-                    progress(context, id) {
-                        val current = it.getJSONArray("steps").getJSONObject(i)
-                        val finished = System.currentTimeMillis()
-                        val started = current.optLong("startedAt", finished)
-                        val reason = e.message ?: "Unknown step error"
-                        current.put("status", "FAILED")
-                            .put("error", reason)
-                            .put("recoveryStatus", "AWAITING_USER_DECISION")
-                            .put("failedSpecialist", current.optString("specialistId"))
-                            .put("finishedAt", finished)
-                            .put("durationMs", (finished - started).coerceAtLeast(0))
-                        event(it, "STEP_FAILED", reason, i)
-                        event(it, "RECOVERY_AVAILABLE", "A bounded, user-authorized retry is available", i)
-                        log(it, "Recovery available for step ${i + 1}; completed steps will be preserved")
+
+                    val steps = get(context, id)!!.getJSONArray("steps")
+                    val pending = (0 until count).filter {
+                        steps.getJSONObject(it).optString("status") != "DONE"
                     }
-                    throw e
+                    if (pending.isEmpty()) break
+
+                    val ready = pending.filter { index ->
+                        val dependencies =
+                            steps.getJSONObject(index).optJSONArray("dependsOn") ?: JSONArray()
+                        (0 until dependencies.length()).all { dependencyIndex ->
+                            val dependencyNumber = dependencies.getInt(dependencyIndex)
+                            dependencyNumber in 1..count &&
+                                steps.getJSONObject(dependencyNumber - 1)
+                                    .optString("status") == "DONE"
+                        }
+                    }
+
+                    if (ready.isEmpty()) {
+                        throw Exception(
+                            "Mission cannot continue: pending steps have unfinished or failed dependencies."
+                        )
+                    }
+
+                    // Submit every currently independent step. The executor limits
+                    // actual simultaneous specialist work to two workers.
+                    val futures = ready.map { index ->
+                        val step = JSONObject(steps.getJSONObject(index).toString())
+                        val dependencies =
+                            step.optJSONArray("dependsOn") ?: JSONArray()
+
+                        val before = (0 until dependencies.length()).joinToString(
+                            System.lineSeparator() + System.lineSeparator()
+                        ) { dependencyIndex ->
+                            val dependencyNumber = dependencies.getInt(dependencyIndex)
+                            val dependencyStep = steps.getJSONObject(dependencyNumber - 1)
+                            "Step $dependencyNumber result (" +
+                                dependencyStep.optString("specialistId") + "):" +
+                                System.lineSeparator() +
+                                dependencyStep.optString("output").take(3000)
+                        }
+
+                        progress(context, id) {
+                            val current = it.getJSONArray("steps").getJSONObject(index)
+                            current.put("status", "RUNNING")
+                                .put("startedAt", System.currentTimeMillis())
+                            current.remove("finishedAt")
+                            current.remove("durationMs")
+                            current.remove("error")
+                            log(it, "${step.optString("agent")}: ${step.optString("task")}")
+                            event(it, "STEP_STARTED", step.optString("task"), index)
+                        }
+
+                        index to executor.submit<String> {
+                            tested(context, id, index, goal, step, before, began)
+                        }
+                    }
+
+                    var batchFailure: Exception? = null
+
+                    // Collect the whole batch before deciding whether the mission
+                    // can proceed. Independent siblings are allowed to finish.
+                    for ((index, future) in futures) {
+                        try {
+                            val output = future.get()
+                            progress(context, id) {
+                                val current = it.getJSONArray("steps").getJSONObject(index)
+                                val finished = System.currentTimeMillis()
+                                val started = current.optLong("startedAt", finished)
+                                current.put("status", "DONE")
+                                    .put("output", output)
+                                    .put("finishedAt", finished)
+                                    .put("durationMs", (finished - started).coerceAtLeast(0))
+                                event(it, "STEP_COMPLETED", "Step ${index + 1} completed", index)
+                            }
+                        } catch (e: Exception) {
+                            val reason = e.cause as? Exception ?: e
+                            progress(context, id) {
+                                val current = it.getJSONArray("steps").getJSONObject(index)
+                                val finished = System.currentTimeMillis()
+                                val started = current.optLong("startedAt", finished)
+                                val message = reason.message ?: "Unknown step error"
+                                current.put("status", "FAILED")
+                                    .put("error", message)
+                                    .put("recoveryStatus", "AWAITING_USER_DECISION")
+                                    .put("failedSpecialist", current.optString("specialistId"))
+                                    .put("finishedAt", finished)
+                                    .put("durationMs", (finished - started).coerceAtLeast(0))
+                                event(it, "STEP_FAILED", message, index)
+                                event(
+                                    it,
+                                    "RECOVERY_AVAILABLE",
+                                    "A bounded, user-authorized retry is available",
+                                    index
+                                )
+                                log(
+                                    it,
+                                    "Recovery available for step ${index + 1}; completed steps will be preserved"
+                                )
+                            }
+                            if (batchFailure == null) batchFailure = reason
+                        }
+                    }
+
+                    if (batchFailure != null) throw batchFailure
                 }
+            } finally {
+                executor.shutdownNow()
             }
+
             if (stopped(context, id)) return
             finish(context, id, goal)
         } catch (e: Exception) {
