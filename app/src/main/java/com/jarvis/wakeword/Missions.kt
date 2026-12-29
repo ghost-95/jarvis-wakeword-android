@@ -435,6 +435,91 @@ object Missions {
     private fun memoryFile(context: Context) =
         File(context.filesDir, "fury_memory.json")
 
+    private fun performanceFile(context: Context) =
+        File(context.filesDir, "fury_performance.json")
+
+    /** Record only completed step-test outcomes, never private mission content. */
+    @Synchronized
+    private fun recordStepOutcome(
+        context: Context,
+        missionId: Long,
+        stepIndex: Int,
+        step: JSONObject,
+        passed: Boolean,
+        failureType: String = ""
+    ) {
+        val specialistId = step.optString("specialistId")
+        if (specialistId.isBlank()) return
+
+        val entries = runCatching {
+            JSONArray(performanceFile(context).readText())
+        }.getOrDefault(JSONArray())
+
+        if ((0 until entries.length()).any {
+            val entry = entries.optJSONObject(it)
+            entry?.optLong("missionId") == missionId &&
+                entry.optInt("stepIndex", -1) == stepIndex
+        }) return
+
+        entries.put(
+            JSONObject()
+                .put("missionId", missionId)
+                .put("stepIndex", stepIndex)
+                .put("specialistId", specialistId)
+                .put("passed", passed)
+                .put("failureType", if (passed) "" else failureType.take(80))
+                .put("timestamp", System.currentTimeMillis())
+        )
+
+        val bounded = JSONArray()
+        val first = (entries.length() - 200).coerceAtLeast(0)
+        for (i in first until entries.length()) {
+            bounded.put(entries.getJSONObject(i))
+        }
+
+        val destination = performanceFile(context)
+        val temporary = File(context.filesDir, "fury_performance.part")
+        temporary.writeText(bounded.toString())
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
+        }
+    }
+
+    /** Performance is advisory and based only on recorded step-test outcomes. */
+    @Synchronized
+    private fun performanceGuidance(context: Context): String {
+        val entries = runCatching {
+            JSONArray(performanceFile(context).readText())
+        }.getOrDefault(JSONArray())
+
+        val totals = linkedMapOf<String, IntArray>()
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: continue
+            val id = entry.optString("specialistId")
+            if (id.isBlank()) continue
+            val counts = totals.getOrPut(id) { intArrayOf(0, 0) }
+            if (entry.optBoolean("passed")) counts[0]++ else counts[1]++
+        }
+
+        val guidance = totals.entries
+            .filter { it.value.sum() >= 2 }
+            .sortedBy { it.value[0].toDouble() / it.value.sum() }
+            .map { (id, counts) ->
+                val total = counts.sum()
+                val percent = counts[0] * 100 / total
+                "- $id: $percent% tested success rate (${counts[0]} passed, ${counts[1]} failed; $total observations)."
+            }
+
+        if (guidance.isEmpty()) return ""
+
+        return "\n\nFURY adaptive performance history (completed step tests only):\n" +
+            guidance.joinToString("\n") +
+            "\nUse this as a cautious tie-breaker when choosing suitable roles. " +
+            "Task relevance and specialist capabilities always take priority. " +
+            "Small samples are not proof of ability. Never override validation or approval."
+    }
+
     @Synchronized
     private fun learningGuidance(context: Context): String {
         val entries = runCatching {
@@ -536,7 +621,9 @@ object Missions {
                 "Also include responsibility, handoff, and dependsOn (an array of earlier step numbers, starting at 1). " +
                 "Use [] when no earlier result is needed. Dependencies must refer only to earlier steps. " +
                 "The final step must use the required earlier results. " +
-                "The last step must write the complete final result." + Team.roster(context) + learningGuidance(context)
+                "The last step must write the complete final result. " +
+                "Choose roles primarily by task fit; use measured specialist performance only as a cautious tie-breaker. " +
+                Team.roster(context) + learningGuidance(context) + performanceGuidance(context)
         )
         val array = JSONArray(text.substring(text.indexOf('['), text.lastIndexOf(']') + 1))
         check(array.length() in 1..MAX_STEPS) { "FURY rejected a mission with an invalid number of steps." }
@@ -620,12 +707,16 @@ object Missions {
             val output = retry(context, id, "Step ${index + 1}") { execute(context, goal, step, before + feedback) }
             val problem = retry(context, id, "Test") { test(context, step, output) }
             if (problem == null) {
+                recordStepOutcome(context, id, index, step, true)
                 progress(context, id) { log(it, "TEST step ${index + 1}: passed (attempt $attempt)") }
                 return output
             }
             progress(context, id) { log(it, "TEST step ${index + 1}: failed (attempt $attempt): $problem") }
             if (stopped(context, id)) break
-            if (attempt == MAX_TRIES) throw Exception("Step ${index + 1} failed its test $MAX_TRIES times: $problem")
+            if (attempt == MAX_TRIES) {
+                recordStepOutcome(context, id, index, step, false, "TEST_FAILED")
+                throw Exception("Step ${index + 1} failed its test $MAX_TRIES times: $problem")
+            }
             if (System.currentTimeMillis() - began > MAX_MILLIS) throw Exception("Time limit of 10 minutes reached")
             feedback = "\n\nYour last attempt failed its test. Fix this: $problem\nLast attempt:\n${output.take(4000)}"
         }
