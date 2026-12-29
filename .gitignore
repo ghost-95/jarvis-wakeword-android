@@ -13,3 +13,4 @@ wakeword-classes.jar
 .venv/
 __pycache__/
 jarvis_*_backup_*/
+models/kokoro/
