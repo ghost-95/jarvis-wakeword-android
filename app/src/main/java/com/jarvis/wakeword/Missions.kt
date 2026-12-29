@@ -650,11 +650,16 @@ object Missions {
         }
         val specialist = FuryCoordinator.specialist(step.optString("specialistId"))
         val specialistBrief = specialist?.let { "${it.title}: ${it.purpose} Capabilities: ${it.capabilities.joinToString(", ")}." }
+        val specialistProfile = specialist?.id?.let { id ->
+            "Operating instructions: ${FuryCoordinator.instructions(id)}\n" +
+                "Specialist boundaries: ${FuryCoordinator.boundaries(id)}\n" +
+                "Quality requirements: ${FuryCoordinator.qualityChecks(id)}"
+        } ?: ""
             ?: "Complete the assigned role carefully."
         return Brain.think(
             context,
             "FURY assigned ${specialist?.id ?: "FRIDAY"} (${specialist?.title ?: "Communication"}) as the specialist. " +
-                "$specialistBrief\nYou are also fulfilling the ${step.getString("agent")} mission role. " +
+                "$specialistBrief\n$specialistProfile\nYou are also fulfilling the ${step.getString("agent")} mission role. " +
                 "${Team.job(context, step.getString("agent"))}\nOverall objective: $goal\nYour task: " +
                 "${step.getString("task")}\n" +
                 "Your responsibility: ${step.optString("responsibility")}\n" +
