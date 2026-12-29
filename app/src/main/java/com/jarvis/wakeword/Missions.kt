@@ -292,9 +292,10 @@ object Missions {
 
     private fun plan(context: Context, goal: String): JSONArray {
         val furyRoute = FuryCoordinator.createPlan(goal)
+        check(FuryCoordinator.validate(furyRoute)) { "FURY rejected its initial mission route." }
         val routeText = furyRoute.steps.joinToString("\n") { step ->
             val specialist = FuryCoordinator.specialist(step.specialistId)
-            "- ${specialist?.id}: ${specialist?.purpose}"
+            "- ${specialist?.id}: ${specialist?.purpose} Risk: ${step.risk}. Approval required: ${step.requiresApproval}."
         }
         val text = Brain.think(
             context,
@@ -306,22 +307,51 @@ object Missions {
                 "The last step must write the complete final result." + Team.roster(context)
         )
         val array = JSONArray(text.substring(text.indexOf('['), text.lastIndexOf(']') + 1))
+        check(array.length() in 1..MAX_STEPS) { "FURY rejected a mission with an invalid number of steps." }
         val steps = JSONArray()
-        for (i in 0 until minOf(array.length(), MAX_STEPS)) {
+        val allowedAgents = setOf("RESEARCH", "PLANNING", "CODING", "FINANCE", "WRITER")
+        val risk = FuryCoordinator.classifyRisk(goal)
+        val approvalRequired = risk == FuryRisk.SENSITIVE
+
+        for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
-            val legacyAgent = item.optString("agent", "WRITER").uppercase().take(12)
+            val legacyAgent = item.optString("agent", "").trim().uppercase()
+            check(legacyAgent in allowedAgents) { "FURY rejected an unknown mission role: $legacyAgent" }
+
             val specialist = FuryCoordinator.specialistForLegacyAgent(legacyAgent)
+                ?: error("FURY could not assign a specialist to $legacyAgent.")
+            val task = item.optString("task").trim()
+            check(task.isNotBlank()) { "FURY rejected an empty task in step ${i + 1}." }
+
             steps.put(
                 JSONObject().put("agent", legacyAgent)
-                    .put("specialistId", specialist?.id ?: "FRIDAY")
-                    .put("specialistPurpose", specialist?.purpose.orEmpty())
+                    .put("specialistId", specialist.id)
+                    .put("specialistPurpose", specialist.purpose)
+                    .put("risk", risk.name)
+                    .put("requiresApproval", approvalRequired)
                     .put("tool", if (item.optString("tool") == "search") "search" else "think")
-                    .put("task", item.getString("task").take(500))
+                    .put("task", task.take(500))
                     .put("test", item.optString("test").ifBlank { "It fully does the task" }.take(300))
                     .put("status", "PENDING")
             )
         }
-        check(steps.length() > 0) { "the plan was empty" }
+
+        val checkedSteps = (0 until steps.length()).map { index ->
+            val item = steps.getJSONObject(index)
+            FuryMissionStep(
+                id = "MISSION-${index + 1}",
+                specialistId = item.getString("specialistId"),
+                objective = item.getString("task"),
+                risk = FuryRisk.valueOf(item.getString("risk")),
+                requiresApproval = item.getBoolean("requiresApproval")
+            )
+        }
+        val checkedPlan = FuryMissionPlan(
+            goal = goal,
+            steps = checkedSteps,
+            requiresApproval = approvalRequired
+        )
+        check(FuryCoordinator.validate(checkedPlan)) { "FURY rejected the generated mission plan during validation." }
         return steps
     }
 

@@ -173,9 +173,21 @@ object FuryCoordinator {
     }
 
     fun validate(plan: FuryMissionPlan): Boolean {
-        if (plan.goal.isBlank() || plan.steps.isEmpty() || plan.steps.size > 6) return false
-        if (plan.steps.any { specialist(it.specialistId) == null || it.objective.isBlank() }) return false
-        if (plan.requiresApproval && plan.steps.any { !it.requiresApproval }) return false
+        if (plan.coordinator != "FURY") return false
+        if (plan.goal.isBlank() || plan.goal.length > 1000) return false
+        if (plan.steps.isEmpty() || plan.steps.size > 6) return false
+        if (plan.steps.map { it.id }.distinct().size != plan.steps.size) return false
+
+        val expectedRisk = classifyRisk(plan.goal)
+        if (plan.requiresApproval != (expectedRisk == FuryRisk.SENSITIVE)) return false
+
+        for (step in plan.steps) {
+            if (step.id.isBlank() || step.objective.isBlank() || step.objective.length > 500) return false
+            if (specialist(step.specialistId) == null) return false
+            if (step.risk != expectedRisk) return false
+            if (expectedRisk == FuryRisk.SENSITIVE && !step.requiresApproval) return false
+            if (expectedRisk == FuryRisk.ROUTINE && step.requiresApproval) return false
+        }
         return true
     }
 }
