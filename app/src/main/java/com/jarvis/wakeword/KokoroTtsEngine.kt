@@ -328,8 +328,7 @@ internal class KokoroTtsEngine(context: Context) {
                 main.post { if (request == generation.get()) onDone() }
             } catch (e: Exception) {
                 if (request == generation.get()) {
-                    if (renderedSamples > 0L) main.post { if (request == generation.get()) onDone() }
-                    else main.post { if (request == generation.get()) onError(e) }
+                    main.post { if (request == generation.get()) onError(e) }
                 }
             } finally {
                 track?.let(::releaseTrack)
@@ -371,7 +370,7 @@ internal class KokoroTtsEngine(context: Context) {
             config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     kokoro = kokoro,
-                    numThreads = 2,
+                    numThreads = 4,
                     provider = "cpu"
                 ),
                 maxNumSentences = 1
@@ -400,7 +399,7 @@ internal class KokoroTtsEngine(context: Context) {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(maxOf(minBuffer, 32 * 1024))
+            .setBufferSizeInBytes(maxOf(minBuffer * 4, 128 * 1024))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
             .apply { setVolume(Brain.speechVolume(app)) }
