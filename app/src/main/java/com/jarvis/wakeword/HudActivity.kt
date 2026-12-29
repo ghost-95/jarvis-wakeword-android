@@ -30,6 +30,7 @@ import android.widget.FrameLayout
 import android.widget.PopupMenu
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
@@ -1871,6 +1872,21 @@ class HudActivity : Activity() {
         val system = section("System Automation & Background Service")
         system.flag("Quiet Mode", "quiet", false)
         system.flag("Offline Mode", "offline", false)
+        system.line("Kokoro offline voice", KokoroModelInstaller.status(this), null) {
+            if (KokoroModelInstaller.downloading) {
+                show("Download in progress", "The offline voice download is already running.")
+            } else if (KokoroModelInstaller.isInstalled(this)) {
+                show(
+                    "Kokoro offline voice",
+                    "Kokoro is ready for English. Hindi and Hinglish continue using the phone voice."
+                )
+            } else {
+                promptKokoroDownload()
+            }
+        }
+        if (KokoroModelInstaller.isInstalled(this)) {
+            system.flag("Use Kokoro for English", "kokoro_voice_enabled", true)
+        }
         add(system, 10)
 
         val test = column(text("DIAGNOSTIC TEST: [ RUN SYSTEM CHECK ]", 13f, HudDesign.GREEN, true),
@@ -1892,6 +1908,63 @@ class HudActivity : Activity() {
         chips("Background check" to { command("background check") }, "Voice log" to { command("voice log") },
             "Clear chat" to { command("clear chat") })
     }
+
+    private fun promptKokoroDownload() {
+        val confirm = AlertDialog.Builder(this)
+            .setTitle("Download offline English voice?")
+            .setMessage(
+                "This downloads about 147 MB and needs around 350 MB of free space temporarily. " +
+                    "Use Wi-Fi if available; mobile data may be used. Keep JARVIS open. " +
+                    "Kokoro speaks English; Hindi and Hinglish keep using the phone voice."
+            )
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Download", null)
+            .create()
+        confirm.setOnShowListener {
+            confirm.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                confirm.dismiss()
+                downloadKokoroModel()
+            }
+        }
+        confirm.show()
+    }
+
+    private fun downloadKokoroModel() {
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        val status = text("Preparing download…", 12.5f, "#D5E2EE")
+        val content = column(status, progress).apply {
+            setPadding(u(18), u(12), u(18), u(12))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Installing offline voice")
+            .setView(content)
+            .setNegativeButton("Cancel") { _, _ -> KokoroModelInstaller.cancelDownload() }
+            .create()
+        dialog.setCancelable(false)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+
+        KokoroModelInstaller.download(
+            this,
+            onProgress = { percent ->
+                if (!isFinishing) {
+                    progress.progress = percent
+                    status.text = "Downloaded $percent% • keep JARVIS open"
+                }
+            },
+            onComplete = { error ->
+                if (dialog.isShowing) dialog.dismiss()
+                if (tab == "SETTINGS" && !isFinishing) render()
+                if (error != null && error != "Download cancelled" && !isFinishing) {
+                    show("Voice download failed", "$error\n\nJARVIS will keep using the phone voice.")
+                }
+            }
+        )
+    }
+
     private fun show(title: String, value: String) =
         AlertDialog.Builder(this).setTitle(title).setMessage(value.ifEmpty { "Nothing yet." })
             .setPositiveButton("Close", null).show()

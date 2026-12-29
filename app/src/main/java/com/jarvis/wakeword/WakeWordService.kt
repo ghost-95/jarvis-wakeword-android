@@ -454,6 +454,21 @@ class WakeWordService : Service() {
 
         if (interruptible && Brain.prefs(this).getBoolean("talk_over_v2", false)) bargeIn.start()
 
+        val language = Brain.prefs(this).getString("lang", "").orEmpty()
+        if (KokoroTtsPolicy.prefersPhoneVoice(text, language)) {
+            phoneVoice(text, id)
+            return
+        }
+        if (Brain.prefs(this).getBoolean("kokoro_voice_enabled", false) &&
+            KokoroModelInstaller.isInstalled(this) &&
+            KokoroTtsPolicy.supportsEnglish(text, language)
+        ) {
+            note("Speaking with offline Kokoro")
+            Providers.speak(this, text, { finishedSpeaking(id) }) {
+                if (id == utterance && !destroyed) phoneVoice(text, id)
+            }
+            return
+        }
         if (Providers.voiceReady(this)) {
             Providers.speak(this, text, { finishedSpeaking(id) }) {
                 if (id == utterance && !destroyed) {

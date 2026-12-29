@@ -160,6 +160,35 @@ object Providers {
         speaking = true
         val app = context.applicationContext
         val parts = chunks(text)
+        val language = Brain.prefs(app).getString("lang", "").orEmpty()
+
+        if (KokoroTtsPolicy.prefersPhoneVoice(text, language)) {
+            phoneSpeak(app, text, mine, done, failed)
+            return
+        }
+        if (Brain.prefs(app).getBoolean("kokoro_voice_enabled", false) &&
+            KokoroModelInstaller.isInstalled(app) &&
+            KokoroTtsPolicy.supportsEnglish(text, language)
+        ) {
+            val engine = kokoro ?: KokoroTtsEngine(app).also { kokoro = it }
+            lastVoice = "Kokoro offline"
+            engine.speak(
+                text,
+                onDone = {
+                    if (mine == round) {
+                        speaking = false
+                        done()
+                    }
+                },
+                onError = { error ->
+                    if (mine == round) {
+                        voiceError = "Kokoro failed: ${error.message?.take(100)}"
+                        phoneSpeak(app, text, mine, done, failed)
+                    }
+                }
+            )
+            return
+        }
 
         if (Vault.get(app, "fish").isBlank() || parts.isEmpty() || System.currentTimeMillis() < fishBlockedUntil) {
             phoneSpeak(app, text, mine, done, failed)
@@ -253,6 +282,7 @@ object Providers {
     private var phoneReady = false
     private var waiting: (() -> Unit)? = null
     private var phoneEnd: Pair<String, () -> Unit>? = null
+    private var kokoro: KokoroTtsEngine? = null
 
     private fun finishPhone(id: String?, ok: Boolean, failed: () -> Unit) {
         main.post {
@@ -352,6 +382,7 @@ object Providers {
         onlinePlayer = null
         runCatching { onlineFile?.delete() }
         onlineFile = null
+        kokoro?.stop()
     }
 
     // ---------- coding and thinking ----------
