@@ -126,7 +126,7 @@ class MissionsActivity : Activity() {
             it.optString("status") in listOf("PLANNING", "RUNNING")
         }
         val waiting = tasks.count {
-            it.optString("status") == "WAITING_FOR_APPROVAL"
+            it.optString("status") in setOf(Missions.ASK, "WAITING_FOR_APPROVAL")
         }
         val completed = tasks.count {
             it.optString("status") == "COMPLETED"
@@ -201,7 +201,7 @@ class MissionsActivity : Activity() {
         val accent = when (status) {
             "COMPLETED" -> HudDesign.GREEN
             "FAILED", "CANCELLED" -> HudDesign.RED
-            "WAITING_FOR_APPROVAL", Missions.ASK -> HudDesign.AMBER
+            "WAITING_FOR_APPROVAL", Missions.ASK, "ACTION_UNCERTAIN" -> HudDesign.AMBER
             else -> HudDesign.CYAN
         }
 
@@ -248,11 +248,13 @@ class MissionsActivity : Activity() {
                     "DONE" -> "✓"
                     "RUNNING" -> "◉"
                     "FAILED" -> "✕"
+                    "ACTION_UNCERTAIN" -> "?"
                     else -> "○"
                 }
                 val stepColor = when (stepStatus) {
                     "DONE" -> HudDesign.GREEN
                     "FAILED" -> HudDesign.RED
+                    "ACTION_UNCERTAIN" -> HudDesign.AMBER
                     "RUNNING" -> HudDesign.CYAN
                     else -> HudDesign.MUTED
                 }
