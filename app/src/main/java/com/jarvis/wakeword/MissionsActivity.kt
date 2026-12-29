@@ -135,9 +135,25 @@ class MissionsActivity : Activity() {
             it.optString("status") == "FAILED"
         }
 
+        val allSteps = tasks.flatMap { task ->
+            val steps = task.optJSONArray("steps") ?: return@flatMap emptyList()
+            (0 until steps.length()).mapNotNull { steps.optJSONObject(it) }
+        }
+        val doneSteps = allSteps.count { it.optString("status") == "DONE" }
+        val failedSteps = allSteps.count { it.optString("status") == "FAILED" }
+        val testedSteps = doneSteps + failedSteps
+        val successRate = if (testedSteps == 0) 0 else doneSteps * 100 / testedSteps
+        val averageDuration = allSteps.mapNotNull {
+            it.optLong("durationMs").takeIf { duration -> duration > 0 }
+        }.let { durations ->
+            if (durations.isEmpty()) 0L else durations.average().toLong()
+        }
+
         summary.text =
-            "TOTAL ${tasks.size}     ACTIVE $running     APPROVALS $waiting\n" +
-            "COMPLETED $completed     FAILED $failed"
+            "MISSIONS   ${tasks.size}     ACTIVE   $running     APPROVALS   $waiting\n" +
+            "COMPLETED   $completed     FAILED   $failed\n" +
+            "STEP ANALYTICS   $doneSteps passed   /   $failedSteps failed\n" +
+            "TEST SUCCESS   $successRate%     AVG STEP TIME   ${durationLabel(averageDuration)}"
 
         list.removeAllViews()
 
@@ -241,9 +257,12 @@ class MissionsActivity : Activity() {
                     else -> HudDesign.MUTED
                 }
 
+                val specialist = step.optString("specialistId", step.optString("agent"))
+                val elapsed = durationLabel(step.optLong("durationMs"))
                 card.addView(HudDesign.text(
                     this,
-                    "$mark  ${step.optString("agent")}  /  ${step.optString("task")}",
+                    "$mark  ${step.optString("agent")}  /  ${step.optString("task")}\n" +
+                        "     $specialist  •  $stepStatus  •  $elapsed",
                     12f,
                     stepColor
                 ).apply {
@@ -286,6 +305,55 @@ class MissionsActivity : Activity() {
                 (0 until log.length()).joinToString("\n") { log.optString(it) }
             show("Mission log", body)
         }, weighted())
+
+        controls.addView(action("TIMELINE", HudDesign.BLUE) {
+            val events = task.optJSONArray("events")
+            val body = if (events == null || events.length() == 0) {
+                "No mission events recorded."
+            } else {
+                (0 until events.length()).mapNotNull { index ->
+                    events.optJSONObject(index)
+                }.sortedBy { it.optLong("timestamp") }.joinToString("\n\n") { event ->
+                    val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                        .format(java.util.Date(event.optLong("timestamp")))
+                    val step = event.optInt("step", 0).let {
+                        if (it > 0) "  •  STEP $it" else ""
+                    }
+                    "$time  •  ${event.optString("type")}$step\n${event.optString("message")}"
+                }
+            }
+            show("Mission event timeline", body)
+        }, weighted())
+
+        if (task.has("executionReport")) {
+            controls.addView(action("REPORT", HudDesign.CYAN) {
+                val report = task.optJSONObject("executionReport")
+                val steps = task.optJSONArray("steps")
+                val details = if (steps == null) "No step details." else
+                    (0 until steps.length()).joinToString("\n\n") { index ->
+                        val step = steps.optJSONObject(index) ?: JSONObject()
+                        val output = if (step.has("error")) {
+                            "Error: ${step.optString("error")}"
+                        } else {
+                            "Output: ${step.optString("output").take(700)}"
+                        }
+                        "STEP ${index + 1}  •  ${step.optString("status")}\n" +
+                            "Specialist: ${step.optString("specialistId")}\n" +
+                            "Task: ${step.optString("task")}\n" +
+                            "Duration: ${durationLabel(step.optLong("durationMs"))}\n" +
+                            "Test: ${step.optString("test")}\n$output"
+                    }
+                val reportText = if (report == null) "Execution report unavailable." else
+                    "MISSION EXECUTION REPORT\n" +
+                    "Total steps: ${report.optInt("totalSteps")}\n" +
+                    "Completed: ${report.optInt("completedSteps")}\n" +
+                    "Failed: ${report.optInt("failedSteps")}\n" +
+                    "Skipped: ${report.optInt("skippedSteps")}\n" +
+                    "Final review: ${if (report.optBoolean("reviewPassed")) "PASSED" else "NOT PASSED"}\n\n" +
+                    details
+                show("Detailed mission report", reportText)
+            }, weighted())
+        }
 
         if (task.has("result")) {
             controls.addView(action("RESULT", HudDesign.CYAN) {
@@ -353,6 +421,13 @@ class MissionsActivity : Activity() {
         }
 
         return card
+    }
+
+    private fun durationLabel(milliseconds: Long): String {
+        if (milliseconds <= 0L) return "—"
+        val seconds = milliseconds / 1000L
+        return if (seconds < 60L) "${seconds}s"
+        else "${seconds / 60L}m ${seconds % 60L}s"
     }
 
     private fun weighted() = LinearLayout.LayoutParams(0, -2, 1f).apply {
