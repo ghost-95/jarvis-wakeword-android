@@ -312,8 +312,15 @@ object Missions {
                     log(it, "${step.getString("agent")}: ${step.getString("task")}")
                     event(it, "STEP_STARTED", step.optString("task"), i)
                 }
-                val before = (0 until i).joinToString("\n\n") {
-                    "Step ${it + 1} result:\n" + steps.getJSONObject(it).optString("output").take(3000)
+                val dependencies = step.optJSONArray("dependsOn") ?: JSONArray()
+                val before = (0 until dependencies.length()).joinToString("
+
+") { dependencyIndex ->
+                    val dependencyNumber = dependencies.getInt(dependencyIndex)
+                    val dependencyStep = steps.getJSONObject(dependencyNumber - 1)
+                    "Step $dependencyNumber result (${dependencyStep.optString("specialistId")}):
+" +
+                        dependencyStep.optString("output").take(3000)
                 }
                 try {
                     val output = tested(context, id, i, goal, step, before, began)
@@ -372,6 +379,9 @@ object Missions {
                 "[{\"agent\":\"RESEARCH\",\"tool\":\"search\",\"task\":\"...\",\"test\":\"...\"}]. agent is one of RESEARCH, " +
                 "PLANNING, CODING, FINANCE, WRITER. tool is search (look on the web) or think. " +
                 "test is one short sentence saying what the step's output must contain to pass. " +
+                "Also include responsibility, handoff, and dependsOn (an array of earlier step numbers, starting at 1). " +
+                "Use [] when no earlier result is needed. Dependencies must refer only to earlier steps. " +
+                "The final step must use the required earlier results. " +
                 "The last step must write the complete final result." + Team.roster(context)
         )
         val array = JSONArray(text.substring(text.indexOf('['), text.lastIndexOf(']') + 1))
@@ -391,6 +401,21 @@ object Missions {
             val task = item.optString("task").trim()
             check(task.isNotBlank()) { "FURY rejected an empty task in step ${i + 1}." }
 
+
+            val dependencies = item.optJSONArray("dependsOn") ?: JSONArray().apply {
+                if (i > 0) put(i)
+            }
+            check(dependencies.length() <= i) {
+                "FURY rejected an invalid dependency list in step ${i + 1}."
+            }
+            val seenDependencies = mutableSetOf<Int>()
+            for (dependencyIndex in 0 until dependencies.length()) {
+                val dependency = dependencies.optInt(dependencyIndex, -1)
+                check(dependency in 1..i && seenDependencies.add(dependency)) {
+                    "FURY rejected an invalid or duplicate dependency in step ${i + 1}."
+                }
+            }
+
             steps.put(
                 JSONObject().put("agent", legacyAgent)
                     .put("specialistId", specialist.id)
@@ -400,6 +425,11 @@ object Missions {
                     .put("tool", if (item.optString("tool") == "search") "search" else "think")
                     .put("task", task.take(500))
                     .put("test", item.optString("test").ifBlank { "It fully does the task" }.take(300))
+                    .put("responsibility", item.optString("responsibility")
+                        .ifBlank { "Complete the assigned ${specialist.id} responsibility." }.take(300))
+                    .put("handoff", item.optString("handoff")
+                        .ifBlank { "Provide verified findings and usable output for dependent steps." }.take(300))
+                    .put("dependsOn", dependencies)
                     .put("status", "PENDING")
             )
         }
@@ -478,7 +508,10 @@ object Missions {
             "FURY assigned ${specialist?.id ?: "FRIDAY"} (${specialist?.title ?: "Communication"}) as the specialist. " +
                 "$specialistBrief\nYou are also fulfilling the ${step.getString("agent")} mission role. " +
                 "${Team.job(context, step.getString("agent"))}\nOverall objective: $goal\nYour task: " +
-                "${step.getString("task")}\nDo only this task. Never invent facts, figures or actions.\n" +
+                "${step.getString("task")}\n" +
+                "Your responsibility: ${step.optString("responsibility")}\n" +
+                "Handoff contract: ${step.optString("handoff")}\n" +
+                "Use only the earlier results supplied below. Explain uncertainties and never invent facts, figures or actions.\n" +
                 "Rules the user approved:\n${Autopilot.lessons(context).joinToString("\n")}\n" +
                 "Earlier work:\n$before$evidence"
         )
