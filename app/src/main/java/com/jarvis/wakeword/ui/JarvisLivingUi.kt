@@ -152,8 +152,15 @@ fun JarvisLivingScreen(onSpeakRequested: (agent: String, text: String) -> Unit =
 }
 
 @Composable
-private fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(JColors.Card).border(1.dp, JColors.Border, RoundedCornerShape(16.dp)).padding(14.dp), content = content)
+@Composable
+private fun GlassCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(JColors.Card).border(1.dp, JColors.Border, RoundedCornerShape(16.dp)).padding(14.dp),
+        content = content
+    )
 
 @Composable
 private fun NeuralOrb(primary: Color = JColors.Glow, secondary: Color = JColors.Purple, size: Dp = 190.dp) {
