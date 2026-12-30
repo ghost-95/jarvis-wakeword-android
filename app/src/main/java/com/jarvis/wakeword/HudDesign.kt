@@ -16,16 +16,16 @@ import android.widget.TextView
  */
 object HudDesign {
 
-    const val CYAN = "#50DFFF"
-    const val BLUE = "#469DFF"
-    const val PURPLE = "#B58AFF"
-    const val AMBER = "#FFBD58"
-    const val GREEN = "#49E6AE"
-    const val RED = "#FF647C"
-    const val WHITE = "#EAF5FF"
-    const val MUTED = "#91A9BE"
-    const val BACKGROUND = "#060D18"
-    const val SURFACE = "#101D2C"
+    const val CYAN = "#5FD4F5"
+    const val BLUE = "#5B9BF0"
+    const val PURPLE = "#B7A7FF"
+    const val AMBER = "#E9B45C"
+    const val GREEN = "#54D99B"
+    const val RED = "#EF7A7A"
+    const val WHITE = "#EAF3FA"
+    const val MUTED = "#8497AB"
+    const val BACKGROUND = "#0A1420"
+    const val SURFACE = "#131F2E"
 
     fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()

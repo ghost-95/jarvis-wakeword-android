@@ -54,7 +54,7 @@ class CallActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = HudBackground(resources.displayMetrics.density)
+            setBackgroundColor(Ui.color(Ui.BG))
             setPadding(dp(24), dp(56), dp(24), dp(56))
         }
         fun label(value: String, size: Float) = TextView(this).apply {
@@ -73,7 +73,7 @@ class CallActivity : Activity() {
 
         root.addView(label("J.A.R.V.I.S.", 28f))
         root.addView(label("Reminder", 14f))
-        val orb = OrbView(this)
+        val orb = OrbImage(this, R.drawable.orb_home)
         root.addView(orb, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(label(task, 20f))
 
@@ -81,7 +81,7 @@ class CallActivity : Activity() {
         val side = LinearLayout.LayoutParams(0, dp(60), 1f).apply { setMargins(dp(8), 0, dp(8), 0) }
         row.addView(button("Dismiss", Color.rgb(150, 40, 50)) { close() }, side)
         row.addView(button("Answer", Color.rgb(20, 130, 80)) {
-            orb.setMode(WakeWordService.STATE_SPEAKING)
+            orb.busy = true
             val words = "Sir, your reminder: $task"
             val phone = {
                 Voices.apply(this, tts)

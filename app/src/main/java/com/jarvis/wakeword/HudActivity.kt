@@ -2,10 +2,9 @@ package com.jarvis.wakeword
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -13,62 +12,58 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.text.SpannableStringBuilder
-import android.text.style.ForegroundColorSpan
-import android.util.TypedValue
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
+import android.text.TextUtils
+import android.util.Base64
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.PopupMenu
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.cos
-import kotlin.math.sin
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Calendar
+import java.util.Locale
 
-/** The one JARVIS interface. */
+/** The J.A.R.V.I.S. interface: Home, Agents, Talk, Finance, System and Vision. */
 class HudActivity : Activity() {
 
     companion object {
         var visible = false
-        /** Five tabs. Every screen sits under one of them. */
-        /** Five phone-first destinations. Secondary tools remain in the Agents hub and drawer. */
-        private val GROUPS = linkedMapOf(
-            "HOME" to listOf("HOME"),
-            "AGENTS" to listOf("AGENTS", "SEARCH", "MISSIONS", "VORTEX", "SECURITY", "GRAPH", "MEMORY", "SKILLS", "CODE LAB", "SPORTS"),
-            "COMMUNICATION" to listOf("CHAT", "VOICE"),
-            "FINANCIAL" to listOf("FINANCE"),
-            "SETTINGS" to listOf("SETTINGS"))
-        private val TABS = GROUPS.values.flatten()
-        private val NAMES = mapOf(
-            "AGENTS" to "AGENTS", "VOICE" to "VOICE", "CHAT" to "CHAT",
-            "VORTEX" to "AUTOPILOT", "MISSIONS" to "MISSIONS", "FINANCE" to "FINANCE",
-            "GRAPH" to "KNOWLEDGE GRAPH", "SECURITY" to "SECURITY")
-        private val quotes = LinkedHashMap<String, String>()
-        private var quotesAt = 0L
         private var report: Startup.Report? = null
         private var greeting = ""
         private var bootedAt = 0L
+        private var latency = 0L
         private var sport = "Cricket"
+        private var chartDays = 7
         private val matches = HashMap<String, kotlin.Pair<Long, List<Feeds.Match>>>()
+        private val charts = HashMap<String, kotlin.Pair<Long, List<Float>>>()
+        private val coins = HashMap<String, kotlin.Pair<Long, List<String>>>()
+        private val stocks = HashMap<String, kotlin.Pair<Long, List<String>>>()
+        private var insight = ""
+        private var seen = ""
     }
 
     private lateinit var root: FrameLayout
     private var checking = false
-    private var loading = ""
-    private var feedError = ""
-    private var feedFailed = ""
+    private val loading = HashSet<String>()
+    private val failures = HashMap<String, String>()
 
     private val attachments = mutableListOf<Attachment>()
     private var photo: android.net.Uri? = null
@@ -112,7 +107,7 @@ class HudActivity : Activity() {
                 if (isDestroyed) return@post
                 result.onSuccess { ready ->
                     attachBatch(ready)
-                    open("CHAT")
+                    open("TALK")
                     if (ready.size == 1 && describeNext) {
                         describeNext = false
                         input.setText("Describe this photo and identify any recognisable location or landmarks.")
@@ -133,7 +128,7 @@ class HudActivity : Activity() {
             main.post {
                 if (isDestroyed) return@post
                 result.onSuccess {
-                    open("CHAT")
+                    open("TALK")
                     attach(it)
                     if (describeNext) {
                         describeNext = false
@@ -176,21 +171,20 @@ class HudActivity : Activity() {
         }.onFailure { show("Camera", "Could not open the camera.") }
     }
 
-    private fun voiceLock() = Dialogs.voiceLock(this, { talk(WakeWordService.ACTION_STOP) }, { standby() })
 
     /** Things asked for by voice, the widget, the plus button or a card. */
     private fun perform(action: String) {
         when (action) {
             "@file" -> pick(3, documents())
-            "@camera" -> { describeNext = true; takePhoto() }
+            "@camera" -> { describeNext = true; if (cameraAllowed()) takePhoto() }
             "@folder" -> pick(5, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE))
             "@model" -> pick(6, documents())
             "@memories" -> pick(2, documents())
             "@settings" -> Dialogs.keys(this) { render() }
             "@talk" -> talk(WakeWordService.ACTION_TALK)
-            "@vortex" -> open("VORTEX")
+            "@vortex" -> open("SETTINGS")
             "@hud" -> open("HOME")
-            "@missions" -> open("MISSIONS")
+            "@missions" -> screen(MissionsActivity::class.java)
             else -> if (action.startsWith("@doc:")) {
                 val uri = android.net.Uri.parse(action.removePrefix("@doc:"))
                 // Only files inside the folder the user shared
@@ -208,7 +202,7 @@ class HudActivity : Activity() {
             val stream = source.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
             val shared = source.getStringExtra(Intent.EXTRA_TEXT)
             source.action = null
-            open("CHAT")
+            open("TALK")
             // Only accept content links, never a path into the app's own files
             if (stream != null && stream.scheme == "content") attachFrom(stream)
             else if (shared != null) attach(Attachment("shared text", "text/plain", null, shared.take(20000)))
@@ -268,24 +262,22 @@ class HudActivity : Activity() {
         }
     }
 
+
     private var tab = "HOME"
     private val main = Handler(Looper.getMainLooper())
-    private lateinit var title: TextView
-    private lateinit var rightButton: FrameLayout
     private lateinit var subtitle: TextView
+    private lateinit var headerSide: LinearLayout
     private lateinit var tabs: LinearLayout
     private lateinit var body: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
-    private var hero: ArtView? = null
-    private var wave: WaveView? = null
-    private var picked = ""
-    private var filter = ""
-    private var answerView: View? = null
+    private lateinit var talkBar: LinearLayout
+    private lateinit var capture: EditText
+    private var hero: OrbImage? = null
+    private var wave: SoundWave? = null
+    private var feed: CameraFeed? = null
     private var shown = ""
     private var busy = false
-    private val answers = HashMap<String, String>()
-    private var ticker = "NVDA"
     private var voiceState = WakeWordService.STATE_STANDBY
     private var voiceText = "Say Hey JARVIS, or tap the microphone."
 
@@ -299,16 +291,19 @@ class HudActivity : Activity() {
             val changed = state != voiceState || (words.isNotBlank() && words != voiceText)
             voiceState = state
             if (words.isNotBlank()) voiceText = words
-            if (changed && tab == "VOICE") render()
+            if (changed && tab == "TALK") render()
         }
     }
 
     private val refresh = object : Runnable {
         override fun run() {
-            if (signature() != shown) render()
+            if (signature() != shown && !capture.hasFocus()) render()
             main.postDelayed(this, 2500)
         }
     }
+
+    private fun signature() = "$tab $busy ${Missions.all(this)} ${Brain.log.size} ${Team.pending(this)} " +
+        "${Autopilot.on(this)} ${Brain.prefs(this).getString("reminders", "")}"
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
@@ -324,6 +319,7 @@ class HudActivity : Activity() {
         val filter = IntentFilter(WakeWordService.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(voice, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(voice, filter)
+        if (tab == "VISION") feed?.start()
         main.post(refresh)
         // A fresh system check and greeting on opening, and again after ten minutes away
         if (!checking && (report == null || SystemClock.elapsedRealtime() - bootedAt > 600_000)) boot()
@@ -332,6 +328,7 @@ class HudActivity : Activity() {
     override fun onPause() {
         visible = false
         Brain.onChange = null
+        feed?.stop()
         main.removeCallbacks(refresh)
         runCatching { unregisterReceiver(voice) }
         super.onPause()
@@ -348,8 +345,26 @@ class HudActivity : Activity() {
         super.onDestroy()
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (tab == "HOME") super.onBackPressed() else open("HOME")
+    }
+
+    /** Older screen names still arrive from voice commands and notifications. */
     private fun open(name: String) {
-        tab = name
+        val next = when (name) {
+            "CHAT", "VOICE", "COMMUNICATION", "SEARCH", "CODE LAB" -> "TALK"
+            "FINANCIAL" -> "FINANCE"
+            "SECURITY", "VORTEX" -> "SETTINGS"
+            "MISSIONS" -> return screen(MissionsActivity::class.java)
+            "GRAPH" -> return screen(GraphActivity::class.java)
+            "HOME", "AGENTS", "TALK", "FINANCE", "SYSTEM", "VISION", "SETTINGS", "SPORTS" -> name
+            else -> "AGENTS"
+        }
+        if (next != "VISION") { feed?.stop(); feed = null }
+        failures.clear()
+        tab = next
         render()
         scroll.scrollTo(0, 0)
     }
@@ -362,30 +377,39 @@ class HudActivity : Activity() {
             return
         }
         startForegroundService(Intent(this, WakeWordService::class.java).setAction(action))
-        if (tab != "VOICE" && action == WakeWordService.ACTION_TALK) open("VOICE")
+        if (tab != "TALK" && action == WakeWordService.ACTION_TALK) open("TALK")
     }
 
-    /** Sends a command to the brain and shows the answer on the screen it came from. */
+    private fun cameraAllowed(): Boolean {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) return true
+        requestPermissions(arrayOf(Manifest.permission.CAMERA), 2)
+        return false
+    }
+
+    /** Sends a command to the brain. The reply shows in the chat. */
     private fun command(words: String, work: () -> String = { Brain.reply(applicationContext, words) }) {
         if (busy) return
         busy = true
         if (WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
         Providers.stop()
-        val from = tab
-        answers[from] = "Working…"
         render()
         Thread {
+            val began = SystemClock.elapsedRealtime()
             val answer = try { work() } catch (e: Exception) { "Something went wrong: ${e.message}" }
             main.post {
                 busy = false
-                answers[from] = answer
+                latency = SystemClock.elapsedRealtime() - began
                 if (!isDestroyed) {
                     render()
                     speak(answer)
-                    if (tab == from) scroll.post { answerView?.let { scroll.smoothScrollTo(0, it.top) } }
                 }
             }
         }.start()
+    }
+
+    private fun ask(words: String) {
+        open("TALK")
+        command(words)
     }
 
     private fun submit() {
@@ -394,85 +418,45 @@ class HudActivity : Activity() {
         if (words.isEmpty() && selectedFiles.isEmpty()) return
         if (busy) return
         input.setText("")
-        if (selectedFiles.isNotEmpty()) {
-            attach(null)
-            if (tab != "CHAT") open("CHAT")
-            val question = words.ifEmpty { "Analyse the attached files and explain the important information." }
-            command(question) {
-                if (selectedFiles.size == 1) {
-                    Brain.reply(applicationContext, question, selectedFiles.first())
-                } else {
-                    Brain.replyFiles(applicationContext, question, selectedFiles)
-                }
-            }
-            return
-        }
-        when (tab) {
-            "MISSIONS" -> { Missions.create(this, words); render() }
-            "SEARCH" -> command(if (words.startsWith("search ", true)) words else "search $words")
-            "CODE LAB" -> command(words) {
-                Brain.think(applicationContext, "Write code for this request, with short notes. You cannot run or test it, so do not say you did.\n$words")
-                    .lines().filterNot { it.trim().startsWith("```") }.joinToString("\n")
-            }
-            else -> command(words)
+        if (selectedFiles.isEmpty()) return command(words)
+        attach(null)
+        val question = words.ifEmpty { "Analyse the attached files and explain the important information." }
+        command(question) {
+            if (selectedFiles.size == 1) Brain.reply(applicationContext, question, selectedFiles.first())
+            else Brain.replyFiles(applicationContext, question, selectedFiles)
         }
     }
 
-    private fun active(missions: List<JSONObject>) =
-        missions.filter { it.optString("status") in listOf("PENDING", "PLANNING", "RUNNING", "WAITING_FOR_APPROVAL", Missions.ASK) }
+    // ---------- sizes, text and cards, measured on the design images ----------
 
-    private fun reminders() = JSONArray(Brain.prefs(this).getString("reminders", "[]")).length()
-
-    private fun signature() = "$tab $busy ${Missions.all(this)} ${Autopilot.events(this).lastOrNull()} " +
-        "${Autopilot.on(this)} ${Brain.log.size} ${Graph.links(this).size} ${Team.pending(this)} ${Team.agents(this).size}"
-
-
-    // ---------- sizes and text, measured on the design images ----------
-
-    /** The design is sized to the short side of the screen, and never wider than a small tablet. */
     private val contentWidth by lazy {
         val screen = resources.displayMetrics
         minOf(screen.widthPixels, screen.heightPixels, (600 * screen.density).toInt())
     }
-    private val k by lazy { contentWidth / DESIGN_WIDTH }
+    private val k by lazy { contentWidth / 490f }
     private fun u(v: Number) = (v.toFloat() * k).toInt()
+    private fun argb(value: String) = Ui.color(value)
 
-    private fun text(value: String, size: Float = 13f, color: String = HudDesign.WHITE, bold: Boolean = false) =
+    private fun text(value: String, size: Float = 14f, color: String = Ui.TEXT, bold: Boolean = false) =
         TextView(this).apply {
             text = value
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * 1.18f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k)
             setTextColor(argb(color))
-            typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            includeFontPadding = false
-            setHorizontallyScrolling(false)
-            breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
-            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
-            setLineSpacing(4 * k, 1.04f)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
         }
 
-    private fun shape(fill: String, border: String, radius: Number = 10, width: Float = 1.3f) =
+    private fun shape(fill: String, border: String, radius: Number = 12, width: Float = 1.2f) =
         GradientDrawable().apply {
             setColor(argb(fill))
-            cornerRadius = radius.toFloat() * k
-            setStroke(maxOf(1, (width * k).toInt()), argb(border))
+            cornerRadius = u(radius).toFloat()
+            setStroke(maxOf(1, u(width)), argb(border))
         }
 
-    private fun glowing(fill: String, accent: String, radius: Number = 12) = LayerDrawable(arrayOf(
-        GradientDrawable().apply { setColor(argb(accent, 45)); cornerRadius = (radius.toFloat() + 3) * k },
-        shape(fill, accent, radius)
-    )).apply { setLayerInset(1, u(3), u(3), u(3), u(3)) }
+    private fun glowing(fill: String, accent: String, radius: Number = 12) = LayerDrawable(arrayOf(shape(fill, accent, radius)))
 
-    private fun row(vararg views: View, gap: Int = 10) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.TOP
-        clipChildren = false
-        clipToPadding = false
-        isBaselineAligned = false
+    private fun row(vararg views: View, gap: Int = 12) = LinearLayout(this).apply {
         views.forEachIndexed { i, view ->
-            view.minimumWidth = 0
-            addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (i > 0) marginStart = u(gap)
-            })
+            addView(view, LinearLayout.LayoutParams(0, -1, 1f).apply { if (i > 0) marginStart = u(gap) })
         }
     }
 
@@ -481,631 +465,766 @@ class HudActivity : Activity() {
         views.forEach { addView(it) }
     }
 
-    private fun icon(name: String, color: String, size: Number) =
-        IconView(this, name, color, 0.9f).apply { layoutParams = LinearLayout.LayoutParams(u(size), u(size)) }
-
-    private fun add(view: View, top: Number = 10, side: Number = 18, height: Int = -2) =
+    private fun add(view: View, top: Number = 12, side: Number = 20, height: Int = -2) =
         body.addView(view, LinearLayout.LayoutParams(-1, height).apply {
             topMargin = u(top); marginStart = u(side); marginEnd = u(side)
         })
 
-    private fun art(view: ArtView, top: Number = 0) {
-        hero = view.also { it.busy = busy }
-        add(view, top, 0)
+    private fun panel(title: String = "") = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = shape(Ui.CARD, Ui.EDGE, 14)
+        setPadding(u(15), u(14), u(15), u(15))
+        if (title.isNotEmpty()) addView(text(title, 16f, Ui.TEXT, true).apply { setPadding(0, 0, 0, u(10)) })
     }
 
-    private fun card(title: String, value: String, mark: String = "", accent: String = HudDesign.CYAN,
-                     fill: String = "#0E1D2C", border: String = "#27445A", click: (() -> Unit)? = null) =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = shape(fill, border)
-            setPadding(u(13), u(12), u(13), u(13))
-            val head = text(title, 15.5f, HudDesign.WHITE, true)
-            if (mark.isEmpty()) addView(head) else addView(LinearLayout(this@HudActivity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(icon(mark, accent, 24))
-                addView(head, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(9) })
-            })
-            addView(text(value, 13.2f, "#9DB2C4").apply { setPadding(0, u(7), 0, 0) })
+    private fun button(label: String, color: String = Ui.TEXT, fill: String = "#1B2A3C", click: () -> Unit) =
+        text(label, 13f, color).apply {
+            gravity = Gravity.CENTER
+            background = shape(fill, if (color == Ui.TEXT) "#3A4F66" else color, 8)
+            setPadding(u(12), u(8), u(12), u(8))
+            setSingleLine(true)
+            setOnClickListener { click() }
+        }
+
+    private fun buttons(vararg items: View) = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply {
+            items.forEachIndexed { i, item ->
+                addView(item, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = u(9) })
+            }
+        })
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun card(title: String, value: String, mark: String = "", accent: String = Ui.CYAN, click: (() -> Unit)? = null) =
+        panel().apply {
+            addView(text(title, 15f, if (accent == Ui.CYAN) Ui.TEXT else accent, true))
+            addView(text(value, 13f, Ui.MUTED).apply { setPadding(0, u(6), 0, 0) })
             if (click != null) setOnClickListener { click() }
         }
 
-    private fun pill(title: String, mark: String, color: String, click: () -> Unit) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        background = shape("#101F30", "#2C4A62", 9)
-        setPadding(u(12), u(13), u(8), u(13))
-        addView(icon(mark, color, 22))
-        addView(text(title, 14.5f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(10) })
-        setOnClickListener { click() }
+    private fun chips(vararg items: kotlin.Pair<String, () -> Unit>, bracket: Boolean = false, top: Number = 12) {
+        add(buttons(*items.map { (name, click) -> button(if (bracket) "[ $name ]" else name) { click() } }.toTypedArray()), top)
     }
 
-    /** The bracketed buttons along the bottom of the design screens. They scroll sideways. */
-    private fun chips(vararg items: kotlin.Pair<String, () -> Unit>, bracket: Boolean = true, top: Number = 12) {
-        val line = LinearLayout(this).apply { setPadding(u(18), 0, u(18), 0) }
-        items.forEach { (name, click) ->
-            val warn = name.startsWith("End") || name.startsWith("Reject") || name.startsWith("Deny") || name.startsWith("Stop")
-            line.addView(text(if (bracket) "[ ${name.uppercase()} ]" else name.uppercase(), 13.5f,
-                if (warn) HudDesign.RED else "#C9DCEC").apply {
-                background = shape(if (warn) "#2A1420" else "#101F30", if (warn) "#8A3346" else "#2C4A62", 6)
-                setPadding(u(11), u(10), u(11), u(10))
-                setOnClickListener { click() }
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = u(9) })
-        }
-        add(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(line) }, top, 0)
-    }
-
-    private fun result() {
-        val answer = answers[tab] ?: return
-        if (tab == "CODE LAB" || tab == "CHAT") return
-        val view = text(answer, 14.5f).apply {
-            background = shape("#0B1928", "#3C86A8", 12)
-            setPadding(u(15), u(14), u(15), u(14))
-            setTextIsSelectable(true)
-        }
-        answerView = view
-        add(view, 12)
-    }
-
-    private fun field(start: String, hintText: String) = EditText(this).apply {
-        setText(start)
+    private fun field(hintText: String) = EditText(this).apply {
         hint = hintText
         setSingleLine(true)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 17.5f * k)
-        setTextColor(argb(HudDesign.WHITE))
-        setHintTextColor(argb("#7690A6"))
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * k)
+        setTextColor(argb(Ui.TEXT))
+        setHintTextColor(argb(Ui.MUTED))
         background = null
         setPadding(0, 0, 0, 0)
     }
 
-    // ---------- header, tabs and input bar ----------
+    private fun icon(name: String, on: Boolean, size: Number, click: (() -> Unit)? = null) = TabIcon(this, name, on).apply {
+        contentDescription = name
+        if (click != null) setOnClickListener { click() }
+        layoutParams = LinearLayout.LayoutParams(u(size), u(size))
+    }
+
+    private fun orb(art: Int, height: Int, rings: Boolean = true, top: Number = 0) =
+        OrbImage(this, art, rings).also {
+            hero = it
+            add(it, top, 0, u(height))
+        }
+
+    private fun picture(art: Int) = ImageView(this).apply { setImageResource(art) }
+
+    private fun heading(title: String, note: String) {
+        add(text(title, 25f, Ui.TEXT, true), 16)
+        add(text(note, 13.5f, Ui.MUTED), 4)
+    }
+
+    private fun badge(words: String, color: String) = add(FrameLayout(this).apply {
+        addView(text(words, 11.5f, color, true).apply {
+            background = shape("#122A2E", color, 20)
+            setPadding(u(14), u(6), u(14), u(6))
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL))
+    }, 6)
+
+    private fun show(title: String, value: String) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(value.ifEmpty { "Nothing yet." })
+            .setPositiveButton("Close", null).show()
+    }
+
+    private fun audit() = Missions.all(this).takeLast(5).joinToString("\n\n") { task ->
+        val log = task.optJSONArray("log") ?: JSONArray()
+        task.optString("goal") + "\n" + (0 until log.length()).joinToString("\n") { log.getString(it) }
+    } + "\n\n" + Autopilot.events(this).takeLast(15).joinToString("\n")
+
+    private fun fill(start: String) {
+        open("TALK")
+        input.setText(start)
+        input.setSelection(start.length)
+        input.requestFocus()
+        getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(input, 0)
+    }
+
+    private fun voiceLock() = Dialogs.voiceLock(this, { talk(WakeWordService.ACTION_STOP) }, { standby() })
+
+    // ---------- frame: header, bars and tabs ----------
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         Brain.load(this)
-        tab = state?.getString("tab") ?: intent.getStringExtra("screen") ?: "HOME"
-        window.statusBarColor = argb("#0A1420")
-        window.navigationBarColor = argb("#070E18")
+        tab = state?.getString("tab") ?: "HOME"
+        window.statusBarColor = argb(Ui.BG)
+        window.navigationBarColor = argb("#0E1826")
 
-        title = text("J.A.R.V.I.S.", 28f, "#8FE9FF").apply {
-            gravity = Gravity.CENTER
+        subtitle = text("", 10.5f, Ui.MUTED).apply { setSingleLine(true); ellipsize = TextUtils.TruncateAt.END }
+        headerSide = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val title = text("J.A.R.V.I.S.", 24f, Ui.TEXT).apply {
             typeface = resources.getFont(R.font.orbitron)
-            letterSpacing = 0.06f
-            setShadowLayer(14 * k, 0f, 0f, argb("#2FCBFF"))
             setSingleLine(true)
         }
-        subtitle = text("", 12.5f, "#8FA6BA").apply { gravity = Gravity.CENTER; setSingleLine(true) }
-        rightButton = FrameLayout(this)
+        val dot = View(this).apply { background = shape(Ui.CYAN, Ui.CYAN, 6) }
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(u(18), u(8), u(18), u(6))
-            setBackgroundColor(argb("#0A1420"))
-            addView(IconView(context, "menu", "#CFE4F5", 0.6f).apply { setOnClickListener { menu(this) } },
-                LinearLayout.LayoutParams(u(42), u(42)))
-            addView(column(title, subtitle.apply { setPadding(0, u(4), 0, 0) }), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(rightButton, LinearLayout.LayoutParams(u(44), u(44)))
+            setPadding(u(20), u(10), u(14), u(8))
+            addView(column(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(title)
+                addView(dot, LinearLayout.LayoutParams(u(9), u(9)).apply { marginStart = u(9) })
+            }, subtitle), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(headerSide)
+            addView(FrameLayout(context).apply {
+                background = shape(Ui.CARD, Ui.EDGE, 20)
+                addView(TabIcon(context, "gear", false), FrameLayout.LayoutParams(u(22), u(22), Gravity.CENTER))
+                contentDescription = "Settings"
+                setOnClickListener { open("SETTINGS") }
+            }, LinearLayout.LayoutParams(u(38), u(38)).apply { marginStart = u(8) })
         }
-        tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(u(11), u(8), u(11), u(2))
-        }
-        body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-            setPadding(0, 0, 0, u(24))
-        }
+        body = column().apply { setPadding(0, 0, 0, u(20)); clipChildren = false }
         scroll = ScrollView(this).apply {
             addView(body)
             isVerticalScrollBarEnabled = false
             isFillViewport = true
-            clipToPadding = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        input = field("", "").apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, 16.5f * k)
-            background = shape("#152537", "#34536B", 26)
-            setPadding(u(18), u(14), u(14), u(14))
+
+        input = field("Message JARVIS…").apply {
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, _, _ -> submit(); true }
         }
-        val bar = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape("#0E1C2C", "#2B465C", 14)
-            setPadding(u(12), u(9), u(8), u(9))
-            addView(IconView(context, "plus", "#6FE0FF", 0.5f, "#12304A", "#3E7C9C").apply {
-                setOnClickListener { addMenu() }
-            }, LinearLayout.LayoutParams(u(43), u(43)))
-            addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(12); marginEnd = u(8) })
-            addView(IconView(context, "mic", "#8FEBFF", 0.42f, "#1D7FA8", "#8FEBFF", glow = true).apply {
-                setOnClickListener { talk(WakeWordService.ACTION_TALK) }
-            }, LinearLayout.LayoutParams(u(54), u(54)))
-            addView(IconView(context, "send", "#9FB8CC", 0.46f, "#1A2A3D").apply {
-                setOnClickListener { submit() }
-            }, LinearLayout.LayoutParams(u(43), u(43)).apply { marginStart = u(5) })
+        capture = field("Quick capture: An idea, a follow-up…").apply {
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, _, _ -> saveCapture(); true }
         }
-        val screenView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(argb("#0A1421"), argb("#070E19"), argb("#060C16")))
-            addView(header)
-            addView(View(context).apply { setBackgroundColor(argb("#1C3346")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
+        fileChip = text("", 12.5f, Ui.CYAN).apply {
+            visibility = View.GONE
+            setPadding(u(20), u(4), u(20), u(4))
+            setOnClickListener { attach(null) }
+        }
+        val messageRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(Ui.CARD, "#3A5570", 10)
+            setPadding(u(12), u(11), u(12), u(11))
+            addView(icon("clip", false, 24) { addMenu() })
+            addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(10); marginEnd = u(10) })
+            addView(icon("send", false, 24) { submit() })
+        }
+        val mic = FrameLayout(this).apply {
+            background = shape("#123246", Ui.CYAN, 34, 2f)
+            addView(TabIcon(context, "mic", true), FrameLayout.LayoutParams(u(34), u(34), Gravity.CENTER))
+            contentDescription = "Talk"
+            setOnClickListener { talk(WakeWordService.ACTION_TALK) }
+        }
+        val controls = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(button("End Session", Ui.RED, "#2A1620") { talk(WakeWordService.ACTION_STANDBY) })
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(mic, LinearLayout.LayoutParams(u(66), u(66)))
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(button("Interrupt", Ui.AMBER, "#2A2216") {
+                Providers.stop()
+                talk(WakeWordService.ACTION_INTERRUPT)
+            })
+        }
+        talkBar = column(fileChip, messageRow, controls).apply {
+            setPadding(u(20), u(8), u(20), u(8))
+        }
+        tabs = LinearLayout(this).apply { setBackgroundColor(argb("#0E1826")) }
+
+        val screenView = column(header, View(this).apply { setBackgroundColor(argb("#1D3044")) }).apply {
+            getChildAt(1).layoutParams = LinearLayout.LayoutParams(-1, maxOf(1, u(1)))
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            fileChip = text("", 12.5f, "#8FE9FF").apply {
-                visibility = View.GONE
-                setPadding(u(20), u(6), u(20), u(2))
-                setOnClickListener { attach(null) }
-            }
-            addView(fileChip)
-            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { setMargins(u(12), u(6), u(12), u(5)) })
-            // Primary navigation stays at the bottom, where it is reachable by thumb.
+            addView(talkBar, LinearLayout.LayoutParams(-1, -2))
             addView(tabs, LinearLayout.LayoutParams(-1, -2))
         }
         root = FrameLayout(this).apply {
-            setBackgroundColor(argb("#070E19"))
+            setBackgroundColor(argb(Ui.BG))
             addView(screenView, FrameLayout.LayoutParams(
                 if (resources.displayMetrics.widthPixels > contentWidth) contentWidth else -1, -1, Gravity.CENTER_HORIZONTAL))
         }
-        // The window never slides up for the keyboard, so both headers stay in place
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
-        // Keeps clear of the status bar, the buttons and the keyboard
-        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { view, insets ->
-            val space = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
-                android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.displayCutout())
-            view.setPadding(space.left, space.top, space.right, space.bottom)
-            android.view.WindowInsets.CONSUMED
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val space = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
+                    android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.displayCutout())
+                view.setPadding(space.left, space.top, space.right, space.bottom)
+                android.view.WindowInsets.CONSUMED
+            }
         } else root.fitsSystemWindows = true
+        // No text box grabs the keyboard when a screen opens
+        root.isFocusableInTouchMode = true
         setContentView(root)
+        root.requestFocus()
         photo = state?.getString("photo")?.let { android.net.Uri.parse(it) }
         render()
         Dialogs.crash(this)
         if (state == null) receive(intent)
     }
 
-    private fun menu(anchor: View) {
-        val dialog = android.app.Dialog(this)
-        val overlay = FrameLayout(this).apply {
-            setBackgroundColor(argb("#B9000812"))
-            setOnClickListener { dialog.dismiss() }
-        }
+    private fun drawTabs() {
+        tabs.removeAllViews()
+        val selected = if (tab in listOf("HOME", "AGENTS", "TALK", "FINANCE", "SYSTEM")) tab
+            else if (tab == "VISION") "AGENTS" else if (tab == "SETTINGS") "SYSTEM" else "HOME"
+        listOf("HOME" to "Home", "AGENTS" to "Agents", "TALK" to "Talk", "FINANCE" to "Finance", "SYSTEM" to "System")
+            .forEach { (name, label) ->
+                val on = name == selected
+                tabs.addView(column(
+                    View(this).apply { setBackgroundColor(argb(if (on) Ui.CYAN else "#00000000")) },
+                    TabIcon(this, name, on),
+                    text(label, 12f, if (on) Ui.CYAN else Ui.MUTED).apply { gravity = Gravity.CENTER }
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    if (on) setBackgroundColor(argb("#17283A"))
+                    getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, u(3))
+                    getChildAt(1).layoutParams = LinearLayout.LayoutParams(u(30), u(30)).apply { topMargin = u(10) }
+                    getChildAt(2).layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(4); bottomMargin = u(9) }
+                    contentDescription = label
+                    setOnClickListener { open(name) }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+    }
 
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = shape("#091522", "#31516A", 0)
-            setPadding(u(19), u(24), u(15), u(18))
-            elevation = u(18).toFloat()
-            setOnClickListener { }
-        }
-
-        panel.addView(text("J.A.R.V.I.S.", 22f, "#8FE9FF", true).apply {
-            typeface = resources.getFont(R.font.orbitron)
-        })
-        panel.addView(text("PERSONAL INTELLIGENCE SYSTEM", 9.5f, "#819CB2").apply {
-            setPadding(0, u(7), 0, u(18))
-        })
-        panel.addView(View(this).apply {
-            setBackgroundColor(argb("#29465D"))
-        }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
-
-        GROUPS.forEach { (groupName, pages) ->
-            panel.addView(text(groupName, 10f, "#5BCBEF", true).apply {
-                setPadding(u(5), u(19), 0, u(8))
-            })
-            pages.forEach { page ->
-                val selected = page == tab
-                val label = NAMES[page] ?: page
-                val item = LinearLayout(this).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = if (selected)
-                        shape("#12364B", "#4FD8FF", 10)
-                    else
-                        shape("#0D1B2A", "#172C3D", 10)
-                    setPadding(u(12), u(12), u(10), u(12))
-                    addView(text(
-                        if (selected) "●" else "○", 11f,
-                        if (selected) "#7DE8FF" else "#66849B"
-                    ))
-                    addView(text(label, 12.5f,
-                        if (selected) "#E1F8FF" else "#C2D3E1", selected),
-                        LinearLayout.LayoutParams(0, -2, 1f).apply {
-                            marginStart = u(12)
-                        })
-                    setOnClickListener {
-                        dialog.dismiss()
-                        open(page)
-                    }
-                }
-                panel.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
-                    bottomMargin = u(6)
+    private fun pills(vararg items: kotlin.Pair<String, String>) {
+        headerSide.removeAllViews()
+        if (items.isEmpty()) return
+        val box = LinearLayout(this).apply {
+            background = shape(Ui.CARD, Ui.EDGE, 8)
+            setPadding(u(4), u(5), u(4), u(5))
+            items.forEach { (name, value) ->
+                addView(column(text(name, 9f, Ui.MUTED).apply { gravity = Gravity.CENTER },
+                    text(value, 11f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }).apply {
+                    setPadding(u(7), 0, u(7), 0)
                 })
             }
         }
-
-        panel.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        panel.addView(text("SYSTEM STATUS", 9.5f, "#5BCBEF", true))
-        panel.addView(text(
-            if (busy) "● PROCESSING REQUEST" else "● READY",
-            11f, if (busy) "#E7B75B" else "#65D9A8", true
-        ).apply { setPadding(u(4), u(8), 0, u(5)) })
-
-        overlay.addView(panel, FrameLayout.LayoutParams(
-            minOf((resources.displayMetrics.widthPixels * 0.84f).toInt(), u(360)),
-            -1, Gravity.START
-        ))
-
-        dialog.setContentView(overlay)
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            setLayout(-1, -1)
-            setGravity(Gravity.START)
-        }
-        dialog.show()
-        dialog.window?.setLayout(-1, -1)
+        headerSide.addView(box)
     }
 
-    private fun drawTabs(missions: List<JSONObject>) {
-        tabs.removeAllViews()
-        tabs.orientation = LinearLayout.HORIZONTAL
-        tabs.gravity = Gravity.CENTER
-        tabs.setPadding(u(5), u(7), u(5), u(7))
-        tabs.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(argb("#151D32"), argb("#0B1423"))
-        ).apply {
-            cornerRadii = floatArrayOf(u(17).toFloat(), u(17).toFloat(), u(17).toFloat(), u(17).toFloat(),
-                0f, 0f, 0f, 0f)
-            setStroke(maxOf(1, u(1)), argb("#344B70"))
-        }
-
-        val destinations = listOf(
-            Triple("HOME", "⌂", "HOME"),
-            Triple("AGENTS", "✧", "AGENTS"),
-            Triple("COMMUNICATION", "◉", "TALK"),
-            Triple("FINANCIAL", "⌁", "FINANCE"),
-            Triple("SETTINGS", "⚙", "SYSTEM")
-        )
-        val selectedGroup = GROUPS.entries.firstOrNull { tab in it.value }?.key ?: "HOME"
-
-        destinations.forEach { (destination, glyph, label) ->
-            val selected = destination == selectedGroup
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(u(2), u(4), u(2), u(3))
-                isClickable = true
-                isFocusable = true
-                background = if (selected) shape("#202B49", "#6C78C8", 12, 1.2f)
-                    else shape("#00000000", "#00000000", 12, 0f)
-                addView(text(glyph, 22f, if (selected) "#A8E9FF" else "#8295B5", selected).apply {
-                    gravity = Gravity.CENTER
-                }, LinearLayout.LayoutParams(-1, u(28)))
-                addView(text(label, 10.5f, if (selected) "#D9F6FF" else "#8FA2BC", selected).apply {
-                    gravity = Gravity.CENTER
-                    setSingleLine(true)
-                }, LinearLayout.LayoutParams(-1, u(19)))
-                contentDescription = label
-                setOnClickListener {
-                    val destinationPages = GROUPS[destination] ?: return@setOnClickListener
-                    open(destinationPages.first())
-                }
-            }
-            tabs.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                marginStart = u(2)
-                marginEnd = u(2)
-            })
-        }
+    private fun usedMemory(): Triple<Int, Long, Long> {
+        val info = ActivityManager.MemoryInfo()
+        getSystemService(ActivityManager::class.java).getMemoryInfo(info)
+        val used = info.totalMem - info.availMem
+        return Triple((used * 100 / info.totalMem).toInt(), used, info.totalMem)
     }
 
-    private fun corner() {
-        val (name, click) = when (tab) {
-            "VORTEX" -> "toggle" to { Autopilot.set(this, !Autopilot.on(this)); render() }
-            "SETTINGS" -> "close" to { open("HOME") }
-            "SECURITY" -> "lock" to { open("SETTINGS") }
-            "CODE LAB" -> "code" to { fill("write a function that ") }
-            else -> "sliders" to { open("SETTINGS") }
-        }
-        rightButton.removeAllViews()
-        rightButton.addView(IconView(this, name, "#9FE8FF", 0.55f, "#10283C", "#35708F", if (tab == "HOME") 0.5f else 0.22f).apply {
-            setOnClickListener { click() }
-        }, FrameLayout.LayoutParams(-1, -1))
-    }
+    private fun gb(bytes: Long) = String.format(Locale.US, "%.1f", bytes / 1_073_741_824.0)
+
+    private fun hearing() = if (Brain.prefs(this).getBoolean("cloud_hearing", true) && !Offline.active(this)) "ONLINE" else "LOCAL"
+
+    private fun speed() = if (latency == 0L) "—" else if (latency < 1000) "${latency}ms"
+        else String.format(Locale.US, "%.1fs", latency / 1000.0)
 
     private fun render() {
         shown = signature()
         val y = scroll.scrollY
+        (capture.parent as? ViewGroup)?.removeView(capture)
+        (feed?.parent as? ViewGroup)?.removeView(feed)
         body.removeAllViews()
         hero = null
         wave = null
-        answerView = null
-        val missions = Missions.all(this)
-        title.text = if (tab == "VORTEX") "THE VORTEX" else "J.A.R.V.I.S."
-        input.hint = when (tab) {
-            "MISSIONS" -> "Assign new mission or objective…"
-            "SEARCH" -> "Refine search or ask a query…"
-            "GRAPH" -> "Search entity or trace relationship…"
-            "SETTINGS" -> "Configure system or ask diagnostics…"
-            "SECURITY" -> "Review security policy or audit log…"
-            "CODE LAB" -> "Refine code or add a function…"
-            "SPORTS" -> "Ask about a team or match…"
-            "CHAT" -> "Type a message…"
-            "VOICE" -> "Speak now… J.A.R.V.I.S. is listening"
-            else -> "Ask J.A.R.V.I.S.… (or say \"Hey JARVIS\")"
+        talkBar.visibility = if (tab == "TALK") View.VISIBLE else View.GONE
+        val online = if (Offline.active(this)) "OFFLINE" else "ONLINE"
+        subtitle.text = when (tab) {
+            "HOME" -> "SYSTEM $online • HYBRID CORE"
+            "AGENTS" -> "SYSTEM $online • 6 SPECIALISTS"
+            "TALK" -> "TALK • FRIDAY ACTIVE • ${voiceState.uppercase()}"
+            "FINANCE" -> "FINANCE • STRANGE • MARKETS"
+            "SYSTEM" -> "SYSTEM • DIAGNOSTICS & TELEMETRY"
+            "VISION" -> "VISION • CAMERA & OBJECT RECOGNITION"
+            "SPORTS" -> "SPORTS • LIVE SCORES"
+            else -> "SETTINGS"
         }
-        corner()
-        drawTabs(missions)
         when (tab) {
-            "HOME" -> home(missions)
-            "AGENTS" -> agentsScreen()
-            "SPORTS" -> sportsScreen()
-            "VORTEX" -> vortexScreen(missions)
-            "CHAT" -> chatScreen()
-            "VOICE" -> voiceScreen()
-            "MISSIONS" -> missionScreen(missions)
-            "FINANCE" -> financeScreen()
-            "GRAPH" -> graphScreen()
-            "MEMORY" -> memoryScreen()
-            "SEARCH" -> searchScreen()
-            "SECURITY" -> securityScreen(missions)
-            "SETTINGS" -> settingsScreen()
-            "SKILLS" -> skillsScreen()
-            else -> codeScreen()
+            "HOME" -> pills("LATENCY" to speed(), "MEMORY" to "${usedMemory().first}%", "HEARING" to hearing())
+            "TALK", "FINANCE" -> pills("HEARING" to hearing(), "LATENCY" to speed())
+            "SYSTEM" -> pills("VOICE" to if (Offline.active(this)) "PHONE" else "ONLINE")
+            else -> pills()
         }
-        result()
-        if (tab != "CHAT") scroll.post { scroll.scrollTo(0, y) }
+        drawTabs()
+        when (tab) {
+            "HOME" -> home()
+            "AGENTS" -> agents()
+            "TALK" -> conversation()
+            "FINANCE" -> finance()
+            "SYSTEM" -> system()
+            "VISION" -> vision()
+            "SPORTS" -> sportsScreen()
+            else -> settingsScreen()
+        }
+        if (tab != "TALK") scroll.post { scroll.scrollTo(0, y) }
     }
 
-    // ---------- shared cards ----------
+    // ---------- requests that need your answer ----------
 
-    private fun ideas() {
+    private fun decision(title: String, words: String, detail: String, yes: String, approve: () -> Unit, reject: () -> Unit) {
+        val box = panel()
+        box.background = shape("#231C14", Ui.AMBER, 14)
+        box.addView(text(title, 14f, Ui.AMBER, true))
+        box.addView(text(words, 13.5f).apply { setPadding(0, u(7), 0, u(4)) })
+        if (detail.isNotEmpty()) box.addView(text(detail, 12f, Ui.MUTED))
+        box.addView(buttons(button(yes, Ui.CYAN) { approve(); render() }, button("Deny", Ui.RED, "#2A1620") { reject(); render() })
+            .apply { setPadding(0, u(10), 0, 0) })
+        add(box)
+    }
+
+    private fun waitingForYou() {
         Team.pending(this).lastOrNull()?.let { idea ->
             val id = idea.optLong("id")
-            add(card("NEW IDEA", Team.describe(idea), "spark", HudDesign.PURPLE, "#17142C", "#7E5CC0"))
-            fun answer(yes: Boolean) { val said = Team.decide(this, id, yes); render(); show("Team", said) }
-            chips("Approve" to { answer(true) }, "Reject" to { answer(false) }, top = 8)
+            decision("NEW IDEA", Team.describe(idea), "", "Approve",
+                { show("Team", Team.decide(this, id, true)) }, { show("Team", Team.decide(this, id, false)) })
+        }
+        Missions.needingPermission(this)?.let { task ->
+            val id = task.getLong("id")
+            val ticket = Missions.ticket(task)
+            decision("PERMISSION REQUIRED • MISSION", task.optString("goal"), Missions.plan(task), "Allow",
+                { Missions.allow(this, id, ticket) }, { Missions.deny(this, id) })
+        }
+        Missions.all(this).firstOrNull { it.optString("status") == "WAITING_FOR_APPROVAL" }?.let { task ->
+            val box = card("APPROVAL REQUEST", task.optString("goal").take(140) + "\nTap to review before sharing.",
+                accent = Ui.AMBER) { screen(MissionsActivity::class.java) }
+            add(box)
         }
     }
 
-    private fun alertCard(head: String, words: String, detail: String, buttons: List<Triple<String, String, () -> Unit>>) {
-        val box = column(
-            LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(icon("warn", HudDesign.AMBER, 20))
-                addView(text(head, 14f, HudDesign.AMBER, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(8) })
-            },
-            text(words, 12.5f, "#D5E2EE").apply { setPadding(0, u(9), 0, 0) }
-        )
-        if (detail.isNotEmpty()) box.addView(text(detail, 11.5f, "#9DB2C4").apply { setPadding(0, u(8), 0, 0) })
-        box.addView(row(*buttons.map { (name, color, click) ->
-            text("[ $name ]", 12.5f, if (color == HudDesign.CYAN) "#04131C" else color, true).apply {
-                gravity = Gravity.CENTER
-                background = if (color == HudDesign.CYAN) shape("#63DCFF", "#A8EEFF", 7) else shape("#2A1620", color, 7)
-                setPadding(u(4), u(11), u(4), u(11))
-                setOnClickListener { click() }
+    // ---------- home ----------
+
+    private fun userName(): String = runCatching {
+        Memory.get(this).all().firstNotNullOfOrNull {
+            Regex("\\bmy name is ([A-Za-z]{2,20})", RegexOption.IGNORE_CASE).find(it.second)?.groupValues?.get(1)
+        }.orEmpty()
+    }.getOrDefault("")
+
+    private fun saveCapture() {
+        val words = capture.text.toString().trim()
+        if (words.isEmpty() || busy) return
+        capture.setText("")
+        capture.clearFocus()
+        ask("remember $words")
+    }
+
+    private fun sameDay(time: Long): Boolean {
+        val a = Calendar.getInstance()
+        val b = Calendar.getInstance().apply { timeInMillis = time }
+        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    }
+
+    private fun home() {
+        orb(R.drawable.orb_home, 320)
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val part = when (hour) { in 5..11 -> "morning"; in 12..16 -> "afternoon"; else -> "evening" }
+        val name = userName().replaceFirstChar { it.uppercase() }
+        add(text("Good $part${if (name.isEmpty()) "" else ", $name"}.", 28f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }, 0)
+        val problems = report?.problems?.size
+        add(text("Ready when you are. " + when (problems) {
+            null -> "Checking systems…"
+            0 -> "System fully synchronized."
+            else -> "$problems item(s) need attention."
+        }, 15.5f, Ui.MUTED).apply { gravity = Gravity.CENTER }, 4)
+
+        val missions = Missions.all(this)
+        val decisions = Team.pending(this).size + missions.count { it.optString("status") in listOf(Missions.ASK, "WAITING_FOR_APPROVAL") }
+        val summary = panel()
+        summary.addView(text(if (decisions == 0) "No decisions waiting." else "$decisions decision(s) waiting for you.", 14.5f, Ui.TEXT, true))
+        summary.addView(buttons(button("Daily brief") { ask("brief me") }, button("Plan tomorrow") { fill("plan tomorrow: ") })
+            .apply { setPadding(0, u(9), 0, 0) })
+        add(summary, 18)
+        waitingForYou()
+
+        val items = mutableListOf<Triple<String, String, Boolean>>()
+        val reminders = runCatching { JSONArray(Brain.prefs(this).getString("reminders", "[]")) }.getOrDefault(JSONArray())
+        val clock = java.text.SimpleDateFormat("h:mm a", Locale.US)
+        for (i in 0 until reminders.length()) {
+            val item = reminders.getJSONObject(i)
+            val time = item.optLong("time")
+            if (sameDay(time)) items.add(Triple(item.optString("text"), clock.format(time), false))
+        }
+        missions.filter { sameDay(it.optLong("id")) && it.optString("status") != "CANCELLED" }.forEach {
+            items.add(Triple(it.optString("goal"), "Mission", it.optString("status") == "COMPLETED"))
+        }
+        val today = panel("Today — ${items.count { it.third }} of ${items.size} done")
+        if (items.isEmpty()) today.addView(text("Nothing planned yet.", 13f, Ui.MUTED))
+        items.sortedByDescending { it.third }.take(3).forEach { (words, note, done) ->
+            today.addView(text("${if (done) "✓" else "◉"}  $words", 13.5f, if (done) Ui.MUTED else Ui.TEXT).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, u(5), 0, 0)
+            })
+            if (!done) today.addView(text("     — $note", 11.5f, Ui.MUTED))
+        }
+        today.setOnClickListener { ask("show reminders") }
+
+        val network = panel("Agents Network — 6 active")
+        val strip = LinearLayout(this)
+        listOf("FRIDAY" to R.drawable.orb_friday, "XAVIER" to R.drawable.orb_xavier, "ROCKET" to R.drawable.orb_rocket,
+            "VISION" to R.drawable.orb_vision, "STRANGE" to R.drawable.orb_strange, "KAREN" to R.drawable.orb_karen)
+            .forEach { (agent, art) ->
+                strip.addView(column(picture(art), text(agent, 10.5f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }).apply {
+                    getChildAt(0).layoutParams = LinearLayout.LayoutParams(u(50), u(50)).apply { gravity = Gravity.CENTER }
+                    setOnClickListener { agentSheet(agent) }
+                }, LinearLayout.LayoutParams(u(62), -2))
             }
-        }.toTypedArray()), LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(13) })
-        box.background = glowing("#21170F", "#E59A2F")
-        box.setPadding(u(17), u(16), u(17), u(16))
-        add(box, 12)
-    }
+        network.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
+        network.addView(button("Explore 6 Specialists →", "#B7A7FF", "#1D1C36") { open("AGENTS") },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(10) })
+        add(row(today, network))
 
-    private fun permission() {
-        ideas()
-        val task = Missions.needingPermission(this) ?: return
-        val ticket = Missions.ticket(task)
-        val id = task.getLong("id")
-        alertCard("PERMISSION REQUIRED • MISSION #${id % 10000}", task.optString("goal"), Missions.plan(task), listOf(
-            Triple("ALLOW", HudDesign.CYAN) { Missions.allow(this, id, ticket); render() },
-            Triple("DENY", HudDesign.RED) { Missions.deny(this, id); render() }
-        ))
-    }
-
-    private fun approval(missions: List<JSONObject>): Boolean {
-        val waiting = missions.firstOrNull { it.optString("status") == "WAITING_FOR_APPROVAL" } ?: return false
-        alertCard("APPROVAL REQUEST • MISSION #${waiting.getLong("id") % 10000}", waiting.optString("goal").take(140),
-            "Read the exact text before you approve it.", listOf(
-                Triple("REVIEW & APPROVE", HudDesign.CYAN) { screen(MissionsActivity::class.java) }
-            ))
-        return true
-    }
-
-    private fun steps(task: JSONObject?): List<JSONObject> {
-        val list = task?.optJSONArray("steps") ?: return emptyList()
-        return (0 until list.length()).map { list.getJSONObject(it) }
-    }
-
-    // ---------- screens ----------
-
-    /*** Specialist directory. Each card opens the existing working feature screen. */
-    private fun agentsScreen() {
-        subtitle.text = "THE NETWORK • SPECIALIST SYSTEMS"
-        add(card("THE NETWORK", "Seven focused systems. JARVIS coordinates them and routes work to the right specialist.",
-            "spark", "#B7A7FF", "#15172B", "#514A85"), 5)
-        add(row(
-            card("FRIDAY", "Voice, speech and hands-free communication", "chat", "#8FE9FF") { open("VOICE") },
-            card("XAVIER", "Research, universal search and verification", "search", "#B9A7FF") { open("SEARCH") }
-        ), 9)
-        add(row(
-            card("ROCKET", "Coding, engineering and app development", "code", "#83DCCB") { open("CODE LAB") },
-            card("ULTRON", "Security, permissions and system monitoring", "shield", "#F0A0B7") { open("SECURITY") }
-        ), 9)
-        add(row(
-            card("FURY", "Missions, planning and automation", "target", "#F1C77C") { open("MISSIONS") },
-            card("VISION", "Knowledge, memory and relationships", "brain", "#A9B8FF") { open("MEMORY") }
-        ), 9)
-        add(card("STRANGE", "Financial intelligence, markets and watchlists",
-            "trend", "#D6B5FF") { open("FINANCE") }, 9)
-        add(card("MORE SYSTEM TOOLS", "Knowledge graph, sports tracking, skills and the Vortex remain available here.",
-            "spark", "#8FE9FF") { open("GRAPH") }, 10)
-        add(row(
-            card("Knowledge Graph", "Explore linked information", "trend") { open("GRAPH") },
-            card("Sports", "Matches and scorecards", "trend") { open("SPORTS") }
-        ), 9)
-        add(row(
-            card("Skills", "Installed capabilities", "spark") { open("SKILLS") },
-            card("Vortex", "Background automation", "swirl") { open("VORTEX") }
-        ), 9)
-    }
-
-    private fun home(missions: List<JSONObject>) {
-        subtitle.text = "AUTONOMOUS ORCHESTRATION SYSTEM • V3.9"
-        val prefs = Brain.prefs(this)
-        val linked = !prefs.getString("tavily", "").isNullOrBlank()
-        val links = Graph.links(this).size
-        val planning = missions.any { it.optString("status") in listOf("PLANNING", "RUNNING") }
-        fun name(x: Float, y: Float, words: String) = ArtLabel(x, y, words, size = 12.5f)
-        art(ArtView(this, R.drawable.hud_brain, 86f, 252f, 671f, 772f, listOf(
-            name(197f, 392f, "RESEARCH"), name(558f, 392f, "PLANNING"), name(141f, 546f, "SECURITY"),
-            name(614f, 546f, "CODING"), name(197f, 693f, "EXECUTION"), name(558f, 693f, "FINANCE"),
-            ArtLabel(283f, 386f, "CORE STATUS:\n${voiceState.uppercase()}", size = 10.5f, align = -1),
-            ArtLabel(466f, 449f, "PLANNING AGENT", size = 10.5f, align = -1),
-            ArtLabel(466f, 462f, if (planning) "[ ACTIVE ]" else "[ IDLE ]", HudDesign.CYAN, 10.5f, -1, true),
-            ArtLabel(285f, 589f, "TAVILY RESEARCH FEED", size = 10.5f, align = 1),
-            ArtLabel(285f, 602f, if (linked) "[ LINKED ]" else "[ NO KEY ]", if (linked) HudDesign.CYAN else HudDesign.AMBER, 10.5f, 1, true),
-            ArtLabel(510f, 606f, "SEC KNOWLEDGE GRAPH", size = 10.5f, align = -1),
-            ArtLabel(510f, 619f, "[ $links LINKS ]", HudDesign.GREEN, 10.5f, -1, true)
-        ), listOf(
-            ArtSpot(197f, 370f, 34f) { open("SEARCH") }, ArtSpot(558f, 370f, 34f) { open("MISSIONS") },
-            ArtSpot(141f, 513f, 34f) { open("SECURITY") }, ArtSpot(614f, 513f, 34f) { open("CODE LAB") },
-            ArtSpot(197f, 660f, 34f) { open("VORTEX") }, ArtSpot(558f, 660f, 34f) { open("FINANCE") },
-            ArtSpot(378f, 505f, 100f) { talk(WakeWordService.ACTION_TALK) }
-        ), 378f, 513f, 168f))
-        permission()
-
-        val running = active(missions)
-        val all = running.flatMap { steps(it) }
-        val done = if (all.isEmpty()) 0 else all.count { it.optString("status") == "DONE" } * 100 / all.size
-        fun tile(mark: String, value: String, name: String, color: String, fill: String, edge: String,
-                 extra: View?, click: () -> Unit) = column(
-            icon(mark, color, 22),
-            text(value, 20f, color, true).apply { setPadding(0, u(12), 0, u(4)); setSingleLine(true) },
-            text(name, 9.5f, "#9DB2C4").apply { setSingleLine(true) }
-        ).apply {
-            if (extra != null) addView(extra, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(9) })
-            background = shape(fill, edge)
-            setPadding(u(11), u(11), u(9), u(12))
-            setOnClickListener { click() }
-        }
-        val progress = FrameLayout(this).apply {
-            minimumHeight = u(6)
-            addView(View(context).apply { background = shape("#1D3346", "#1D3346", 3) }, FrameLayout.LayoutParams(-1, u(6)))
-            addView(View(context).apply { background = shape("#55DDFF", "#55DDFF", 3) },
-                FrameLayout.LayoutParams(u(96 * done / 100), u(6)))
+        val routine = panel("Automation & Daily Routine")
+        fun gauge(label: String, value: String, part: Float, tint: String) = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Ring(context, part, tint), LinearLayout.LayoutParams(u(42), u(42)))
+            addView(column(text(label, 12f, Ui.MUTED), text(value, 17f, Ui.TEXT, true)),
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(9) })
         }
         val battery = Autopilot.battery(this)
-        val greet = column(
-            text(greeting.ifEmpty { "Checking your systems…" }, 16f, HudDesign.WHITE, true),
-            text(report?.let { r -> if (r.problems.isEmpty()) "All agents checked: everything is working."
-                    else "${r.problems.size} to look at. Tap to see." } ?: "System check running.", 13f,
-                if (report?.problems?.isEmpty() == false) HudDesign.AMBER else "#9DB2C4")
-                .apply {
-                    setPadding(0, u(8), 0, u(13))
-                    setOnClickListener {
-                        show("System check", report?.let { r ->
-                            (r.system + r.agents).joinToString("\n") { "${it.name}: ${it.note}" }
-                        }.orEmpty())
-                    }
-                },
-            row(
-                tile("target", "%02d".format(running.size), "ACTIVE MISSIONS", "#55DDFF", "#10283A", "#2E6A88", progress) { open("MISSIONS") },
-                tile("clock", "${reminders()}", "REMINDERS", HudDesign.WHITE, "#14212F", "#33485B", null) { command("show my reminders") },
-                tile("trend", "${Skills.watched(this).size}", "WATCHLIST", HudDesign.AMBER, "#241F18", "#8A672B", null) { command("my watchlist") },
-                tile("bolt", "$battery%", "SYSTEM BATTERY", HudDesign.GREEN, "#10292A", "#2B7A68",
-                    text(if (battery > 20) "Status optimal" else "Charge soon", 9.5f, HudDesign.GREEN)) { command("vitals") }
-            )
-        ).apply {
-            background = glowing("#101C2A", "#5C7891", 14)
-            setPadding(u(20), u(20), u(20), u(20))
-        }
-        add(greet, 4, 14)
-        add(row(pill("Brief Me", "chat", "#6FD6FF") { command("brief me") },
-            pill("Locate", "pin", "#6FB8FF") { command("where am i") },
-            pill("Notes", "note", HudDesign.AMBER) { command("show my notes") }), 14, 14)
-        add(row(pill("Vortex Center", "swirl", "#6FD6FF") { open("VORTEX") },
-            pill("Filings", "doc", HudDesign.AMBER) { open("FINANCE") },
-            pill("Memory Bank", "brain", "#9FB0FF") { open("MEMORY") }), 9, 14)
-        val events = Startup.today(this)
-        add(card("Today", events.joinToString("\n").ifEmpty { "Nothing else scheduled today." }, "calendar"), 10)
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        val idea: kotlin.Pair<String, () -> Unit> = when {
-            !Autopilot.on(this) -> "I can work in the background and suggest improvements." to
-                { Autopilot.set(this, true); render() }
-            hour in 5..11 -> "Shall I give you the morning briefing?" to { command("brief me") }
-            hour >= 18 -> "Shall I review what got done today?" to { command("review my day") }
-            else -> "Want to check today's matches?" to { open("SPORTS") }
-        }
-        add(card("Idea for you", idea.first + "\nTap to say yes.", "spark", HudDesign.PURPLE, click = idea.second), 9)
-        add(row(pill("Sports", "trend", "#4FE3A8") { open("SPORTS") },
-            pill("Chat", "chat", "#B58AFF") { open("CHAT") }), 10, 14)
-        chips("Check again" to { boot() }, "All skills" to { open("SKILLS") },
-            "Find improvements" to { command("find improvements") })
+        val free = Autopilot.freeGb(this)
+        val memory = usedMemory().first
+        routine.addView(row(gauge("Battery", "$battery%", battery / 100f, "#5B9BF0"),
+            gauge("Free", "$free GB", free / 256f, Ui.GREEN), gauge("RAM", "$memory%", memory / 100f, "#F08A5B")))
+        routine.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape("#1A2839", "#35495F", 10)
+            setPadding(u(13), u(11), u(11), u(11))
+            addView(capture, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon("mic", true, 24) { talk(WakeWordService.ACTION_TALK) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(14) })
+        add(routine)
     }
 
-    // ---------- startup ----------
+    // ---------- agents ----------
 
-    private fun speak(words: String, done: () -> Unit = {}) {
-        // While a voice conversation is running, the voice service does the talking
-        if (WakeWordService.conversing) return done()
-        val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(20000)
-        Providers.speak(this, clean, { done() }, { done() })
+    private fun agents() {
+        heading("Agents Network", "Specialists rotating around J.A.R.V.I.S. central core")
+        add(OrbitView(this, if (busy) "XAVIER" else if (voiceState != WakeWordService.STATE_STANDBY) "FRIDAY" else "") {
+            agentSheet(it)
+        }, 14, 6)
     }
 
-    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, permissions, results)
-        standby()
+    private fun sheet(title: String, vararg items: kotlin.Pair<String, () -> Unit>) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(title)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
     }
 
-    /** Wait for "Hey JARVIS" once the greeting is over. */
-    private fun standby() {
-        if (visible && Brain.prefs(this).getBoolean("auto_listen", true) &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        ) talk(WakeWordService.ACTION_STANDBY)
-    }
-
-    private fun askPermissions() {
-        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CALENDAR,
-            Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
-        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        val prefs = Brain.prefs(this)
-        if (missing.isNotEmpty() && !prefs.getBoolean("asked_home", false)) {
-            prefs.edit().putBoolean("asked_home", true).apply()
-            requestPermissions(missing.toTypedArray(), 1)
+    private fun agentSheet(name: String) {
+        when (name) {
+            "FRIDAY" -> sheet("FRIDAY • Voice & Comm",
+                "Talk now" to { talk(WakeWordService.ACTION_TALK) },
+                "Voice and API keys" to { screen(KeysActivity::class.java) },
+                "Voice lock" to { voiceLock() },
+                "Voice log" to { ask("voice log") })
+            "XAVIER" -> sheet("XAVIER • Research & Search",
+                "Search the web" to { fill("search ") },
+                "Check a claim" to { fill("fact check ") },
+                "Sports scores" to { open("SPORTS") })
+            "ROCKET" -> sheet("ROCKET • Coding & Engineering",
+                "Write code" to { fill("write code for ") },
+                "Learn a new skill" to { fill("learn a skill that ") },
+                "Self test" to { ask("self test") })
+            "VISION" -> sheet("VISION • Knowledge & Memory",
+                "Camera vision" to { open("VISION") },
+                "Saved memories" to { memories() },
+                "Knowledge graph" to { screen(GraphActivity::class.java) },
+                "Ask my library" to { fill("ask library ") })
+            "STRANGE" -> sheet("STRANGE • Financial Intelligence",
+                "Finance screen" to { open("FINANCE") },
+                "Research desk" to { screen(FinanceActivity::class.java) },
+                "My budget" to { ask("my budget") })
+            "KAREN" -> sheet("KAREN • Data & Assist",
+                "Missions" to { screen(MissionsActivity::class.java) },
+                "Show reminders" to { ask("show reminders") },
+                "Attach files" to { open("TALK"); addMenu() })
+            else -> sheet("J.A.R.V.I.S.",
+                "Daily brief" to { ask("brief me") },
+                "Run diagnostics" to { ask("run diagnostics") },
+                "Audit log" to { show("Audit log", audit()) })
         }
     }
 
-    /** Checks the system in the background, then greets you. No opening screen. */
-    private fun boot() {
-        checking = true
-        Thread {
-            val result = Startup.run(applicationContext)
-            val words = Startup.greeting(applicationContext, result)
-            main.post {
-                checking = false
-                if (isDestroyed) return@post
-                report = result
-                greeting = words
-                bootedAt = SystemClock.elapsedRealtime()
-                render()
-                speak(words) { standby() }
-                askPermissions()
+    private fun memories() {
+        val saved = Memory.get(this).all()
+        show("Saved memories (${saved.size})", saved.take(50).joinToString("\n\n") { it.second })
+    }
+
+    // ---------- talk ----------
+
+    private fun conversation() {
+        orb(R.drawable.orb_talk, 250)
+        add(text(if (busy) "THINKING…" else if (voiceState == WakeWordService.STATE_STANDBY) "SAY “HEY JARVIS”"
+            else "${voiceState.uppercase()} • FRIDAY", 13f, Ui.CYAN, true).apply { gravity = Gravity.CENTER }, 2)
+        val line = SoundWave(this)
+        wave = line
+        add(line, 6, 0, u(48))
+        hero?.busy = busy
+        add(text(if (busy) Brain.stage.ifEmpty { "Working on it…" } else voiceText.take(300), 14f, Ui.MUTED)
+            .apply { gravity = Gravity.CENTER }, 6)
+        waitingForYou()
+
+        val lines = Brain.log.takeLast(30)
+        lines.forEach { entry ->
+            val mine = entry.startsWith("YOU: ")
+            val full = entry.substringBefore('\u0002').removePrefix("YOU: ").removePrefix("JARVIS: ")
+            val words = if (mine) full else full.substringBefore("\n\nSource")
+            val sources = full.substring(words.length).trim()
+            val bubble = column().apply {
+                background = shape(if (mine) "#272C4A" else "#132B3E", if (mine) "#454E80" else "#2E5873", 14)
+                setPadding(u(14), u(11), u(14), u(12))
+                if (!mine) addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(picture(R.drawable.orb_friday), LinearLayout.LayoutParams(u(26), u(26)))
+                    addView(text("J.A.R.V.I.S. (${Brain.agentOf(entry)})", 13f, Ui.TEXT, true),
+                        LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(8) })
+                })
+                addView(text(words, 14f).apply { setTextIsSelectable(true) })
+                if (sources.isNotEmpty()) addView(text("Show sources", 12f, Ui.CYAN).apply {
+                    setPadding(0, u(8), 0, 0)
+                    setOnClickListener { show("Sources", sources) }
+                })
             }
-        }.start()
+            body.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = if (mine) Gravity.END else Gravity.START
+                topMargin = u(10)
+                marginStart = u(if (mine) 80 else 20)
+                marginEnd = u(if (mine) 20 else 50)
+            })
+        }
+        if (lines.isNotEmpty()) scroll.post { if (!input.hasFocus()) scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    // ---------- sports, music and OTT ----------
+    // ---------- finance ----------
+
+    private fun get(address: String): String {
+        val connection = URL(address).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            check(connection.responseCode == 200) { "Market data is busy. Try again in a minute." }
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun finance() {
+        heading("Financial Intelligence", "Managed by Specialist STRANGE • Markets and watchlist")
+        val prices = feed("coins", coins, 120_000) {
+            val json = JSONObject(get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum" +
+                "&vs_currencies=usd&include_24hr_change=true"))
+            listOf("BTC" to "bitcoin", "ETH" to "ethereum").map { (short, id) ->
+                val item = json.getJSONObject(id)
+                String.format(Locale.US, "%s: $%,.0f (%+.1f%%)", short, item.getDouble("usd"), item.getDouble("usd_24h_change"))
+            }
+        }
+        val watched = Skills.watched(this).filter { it.optString("kind") == "stocks" }.map { it.optString("name").uppercase() }
+        val hero = FrameLayout(this)
+        hero.addView(OrbImage(this, R.drawable.orb_finance, false).also { this.hero = it }, FrameLayout.LayoutParams(-1, -1))
+        hero.addView(column(
+            text("WATCHLIST: ${watched.size} STOCK(S)", 14f, Ui.TEXT, true),
+            text(prices?.firstOrNull() ?: "Loading…", 11.5f, Ui.GREEN),
+            text("PORTFOLIO: NOT LINKED", 11.5f, Ui.MUTED)
+        ).apply { gravity = Gravity.CENTER; for (i in 0 until childCount) (getChildAt(i) as TextView).gravity = Gravity.CENTER },
+            FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        add(hero, 6, 0, u(260))
+        badge("STRANGE CORE: LIVE MARKET FEED", Ui.AMBER)
+
+        val market = panel("Market Trend")
+        market.addView(text("BITCOIN • USD • LAST $chartDays DAY(S)", 11.5f, Ui.MUTED))
+        val days = chartDays
+        val points = feed("chart$days", charts, 300_000) {
+            val list = JSONObject(get("https://api.coingecko.com/api/v3/coins/bitcoin/market_chart?vs_currency=usd&days=$days"))
+                .getJSONArray("prices")
+            val step = maxOf(1, list.length() / 80)
+            (0 until list.length() step step).map { list.getJSONArray(it).getDouble(1).toFloat() }
+        }
+        market.addView(Chart(this, points.orEmpty()), LinearLayout.LayoutParams(-1, u(100)).apply { topMargin = u(8) })
+        if (points == null) market.addView(text(failures["chart$days"] ?: "Loading chart…", 12f, Ui.MUTED))
+        market.addView(buttons(*(prices.orEmpty().map { button(it) { ask("price of ${it.substringBefore(':')}") } }).toTypedArray())
+            .apply { setPadding(0, u(10), 0, 0) })
+        market.addView(row(*listOf(1 to "1D", 7 to "1W", 30 to "1M", 90 to "3M", 365 to "1Y").map { (count, label) ->
+            text(label, 14f, if (count == chartDays) Ui.CYAN else Ui.MUTED, count == chartDays).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, u(10), 0, u(4))
+                setOnClickListener { chartDays = count; failures.clear(); render() }
+            }
+        }.toTypedArray(), gap = 4))
+        add(market)
+
+        val flow = panel("Resource Flow & Budget")
+        val spending = runCatching { Skills.handle(this, "my budget")?.second }.getOrNull()
+        flow.addView(text(spending ?: "No spending recorded yet. Say: spent 200 on food.", 13f))
+        flow.addView(buttons(button("Add expense") { fill("spent ") }, button("Track stock") { fill("track stock ") })
+            .apply { setPadding(0, u(10), 0, 0) })
+        add(flow)
+
+        if (watched.isNotEmpty()) {
+            val list = panel("Watchlist")
+            if (!Vault.has(this, "finnhub")) {
+                list.addView(text("Add a Finnhub key to see share prices: ${watched.joinToString()}", 13f, Ui.MUTED))
+                list.setOnClickListener { screen(KeysActivity::class.java) }
+            } else {
+                val quotes = feed("stocks", stocks, 300_000) { watched.take(5).map { Providers.quote(applicationContext, it) } }
+                (quotes ?: listOf("Loading…")).forEach { list.addView(text(it, 13f).apply { setPadding(0, u(3), 0, u(3)) }) }
+            }
+            add(list)
+        }
+
+        val advice = panel("STRANGE AI Insights")
+        advice.addView(text(insight.ifEmpty { "Ask for a short, sourced summary of today's markets. It is information, not financial advice." }, 13f, Ui.MUTED))
+        advice.addView(buttons(button(if (busy) "Working…" else "Get insight") {
+            val wanted = watched.joinToString(", ").ifEmpty { "bitcoin and the Indian stock market" }
+            command("insight") {
+                Brain.reply(applicationContext, "search latest market news for $wanted").also { insight = it.take(900) }
+            }
+        }, button("Research desk") { screen(FinanceActivity::class.java) }).apply { setPadding(0, u(10), 0, 0) })
+        add(advice)
+    }
+
+    // ---------- system ----------
+
+    private fun system() {
+        heading("Core System Diagnostic", "Hardware, speech engines and the wake word.")
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val heat = (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
+        val level = Autopilot.battery(this)
+        val (percent, used, total) = usedMemory()
+        val core = FrameLayout(this)
+        core.addView(OrbImage(this, R.drawable.orb_system, false).also { hero = it }, FrameLayout.LayoutParams(-1, -1))
+        fun tag(label: String, value: String, gravity: Int) = core.addView(
+            column(text(label, 10.5f, Ui.MUTED), text(value, 14f, Ui.TEXT, true)).apply {
+                setPadding(u(16), u(14), u(16), u(14))
+            }, FrameLayout.LayoutParams(-2, -2, gravity))
+        tag("CPU:", "${Runtime.getRuntime().availableProcessors()} cores", Gravity.TOP or Gravity.START)
+        tag("RAM:", "${gb(used)} / ${gb(total)} GB", Gravity.TOP or Gravity.END)
+        tag("BATTERY:", "$level%", Gravity.BOTTOM or Gravity.START)
+        tag("THERMAL:", "$heat°C ${if (heat < 40) "OK" else "WARM"}", Gravity.BOTTOM or Gravity.END)
+        add(core, 6, 6, u(270))
+        val problems = report?.problems?.size
+        badge(if (problems == null) "CORE STATUS: CHECKING" else if (problems == 0) "CORE STATUS: ALL CHECKS PASSED"
+            else "CORE STATUS: $problems NEED ATTENTION", if (problems == 0) Ui.GREEN else Ui.AMBER)
+
+        val prefs = Brain.prefs(this)
+        val speech = panel("Speech (voice in and out)")
+        speech.addView(LinearLayout(this).apply {
+            addView(picture(R.drawable.orb_talk), LinearLayout.LayoutParams(u(96), u(96)))
+            addView(column(
+                text("Hearing: ${if (hearing() == "ONLINE") "Online, Vosk as backup" else "Vosk (offline)"}", 13.5f, Ui.TEXT, true),
+                text("Voice: ${if (Offline.active(context)) "Phone voice" else "Online voice, phone as backup"}", 13.5f, Ui.TEXT, true),
+                text(Providers.voiceError.take(100), 11.5f, Ui.AMBER),
+                text("Voice volume", 11.5f, Ui.MUTED),
+                SeekBar(context).apply {
+                    max = 90
+                    progress = (prefs.getFloat("speech_volume", 0.9f) * 100).toInt() - 10
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {}
+                        override fun onStartTrackingTouch(bar: SeekBar?) {}
+                        override fun onStopTrackingTouch(bar: SeekBar) {
+                            prefs.edit().putFloat("speech_volume", (bar.progress + 10) / 100f).apply()
+                        }
+                    })
+                }
+            ), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(12) })
+        })
+        add(speech)
+
+        val hardware = panel("Hardware & Storage")
+        fun tile(name: String, value: String) = column(text(name, 13.5f, Ui.TEXT, true), text(value, 11f, Ui.MUTED)).apply {
+            background = shape("#1A2839", "#35495F", 9)
+            setPadding(u(10), u(9), u(10), u(9))
+        }
+        hardware.addView(row(tile("RAM", "$percent% used"), tile("Storage", "${Autopilot.freeGb(this)} GB free"),
+            tile("Battery", "$level%"), gap = 9))
+        hardware.addView(row(
+            button("Flush Cache") {
+                val count = cacheDir.listFiles()?.count { it.deleteRecursively() } ?: 0
+                show("Cache", "Cleared $count temporary item(s).")
+            },
+            button("Restart Mic") { talk(WakeWordService.ACTION_STANDBY) },
+            button("Diagnostics") { ask("run diagnostics") }, gap = 9),
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(9) })
+        add(hardware)
+
+        val wake = panel("Wake Word")
+        val threshold = prefs.getFloat("wake_word_threshold", 0.30f)
+        wake.addView(text("openWakeWord • “Hey JARVIS” • ${if (Guardian.running) "Listening" else "Off"}", 13f, Ui.MUTED))
+        val label = text(String.format(Locale.US, "Threshold: %.2f (lower hears more)", threshold), 12f, Ui.TEXT)
+        wake.addView(label.apply { setPadding(0, u(8), 0, 0) })
+        wake.addView(SeekBar(this).apply {
+            max = 40
+            progress = (threshold * 100).toInt() - 20
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    label.text = String.format(Locale.US, "Threshold: %.2f (lower hears more)", (value + 20) / 100f)
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {
+                    prefs.edit().putFloat("wake_word_threshold", (bar.progress + 20) / 100f).apply()
+                    if (Guardian.running && !WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
+                }
+            })
+        })
+        add(wake)
+    }
+
+    // ---------- vision ----------
+
+    private fun vision() {
+        heading("Spatial Vision Intelligence", "Managed by Specialist VISION • Live camera and object recognition")
+        orb(R.drawable.orb_vision_core, 250, false, 6)
+        val allowed = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        badge(if (allowed) "VISION CORE: CAMERA FEED" else "VISION CORE: CAMERA NOT ALLOWED", Ui.GREEN)
+
+        val live = panel("Live Camera")
+        if (allowed) {
+            val view = feed ?: CameraFeed(this).also { feed = it; it.start() }
+            live.addView(view, LinearLayout.LayoutParams(-1, u(230)))
+            live.addView(buttons(
+                button(if (view.running || feed != null) "⏸ / ▶ Stream" else "Start") {
+                    if (view.running) view.stop() else view.start()
+                },
+                button("Capture Frame") { analyse() },
+                button("Switch Camera") { view.flip() }
+            ).apply { setPadding(0, u(10), 0, 0) })
+        } else live.addView(button("Allow camera") { cameraAllowed() })
+        add(live)
+
+        val found = panel("Detected Objects")
+        found.addView(text(if (busy) "Looking…" else seen.ifEmpty { "Tap Capture Frame. The picture is sent to the AI to name what is in it." }, 13f,
+            if (seen.isEmpty()) Ui.MUTED else Ui.TEXT))
+        add(found)
+    }
+
+    private fun analyse() {
+        val shot = feed?.takeIf { it.running }?.bitmap ?: return show("Camera", "Start the stream first.")
+        val bytes = ByteArrayOutputStream().also { shot.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        val file = Attachment("camera.jpg", "image/jpeg", Base64.encodeToString(bytes, Base64.NO_WRAP), null, null, bytes.size.toLong())
+        command("vision") {
+            Brain.reply(applicationContext, "What objects are in this photo? One per line: name and how sure you are.", file)
+                .also { seen = it.take(1200) }
+        }
+    }
 
     private fun <T> feed(key: String, cache: HashMap<String, kotlin.Pair<Long, List<T>>>, age: Long, work: () -> List<T>): List<T>? {
         val saved = cache[key]
         if (saved != null && System.currentTimeMillis() - saved.first < age) return saved.second
-        if (feedFailed != key && loading != key) {
-            loading = key
+        if (key !in failures && loading.add(key)) {
             Thread {
                 val result = runCatching(work)
                 main.post {
-                    loading = ""
+                    loading.remove(key)
                     result.onSuccess { cache[key] = System.currentTimeMillis() to it }
-                    result.onFailure { feedFailed = key; feedError = it.message.orEmpty() }
+                    result.onFailure { failures[key] = it.message.orEmpty() }
                     if (!isDestroyed) render()
                 }
             }.start()
@@ -1119,15 +1238,15 @@ class HudActivity : Activity() {
     }
 
     private fun waiting(key: String) {
-        add(if (feedFailed == key) card("Could not load", feedError.ifEmpty { "Check your internet connection." } +
-            "\nTap to try again.", "warn", HudDesign.AMBER) { feedFailed = ""; render() }
+        add(if (key in failures) card("Could not load", failures[key].orEmpty().ifEmpty { "Check your internet connection." } +
+            "\nTap to try again.", "warn", HudDesign.AMBER) { failures.clear(); render() }
         else card("Loading…", "Fetching the latest list.", "clock"), 10)
     }
 
     private fun sportsScreen() {
         subtitle.text = "SPORTS • TAP A MATCH FOR ITS SCORECARD"
         chips(*Feeds.SPORTS.keys.map { name ->
-            (if (name == sport) "■ $name" else name) to { sport = name; feedFailed = ""; render() }
+            (if (name == sport) "■ $name" else name) to { sport = name; failures.clear(); render() }
         }.toTypedArray(), bracket = false, top = 4)
         val chosen = sport
         val list = feed(chosen, matches, 30_000L) { Feeds.matches(chosen) }
@@ -1140,11 +1259,11 @@ class HudActivity : Activity() {
             val live = game.state.startsWith("LIVE")
             add(card(game.title, listOf(game.score, game.state, game.league.takeIf { it != chosen }.orEmpty())
                 .filter { it.isNotBlank() }.joinToString("\n"), if (live) "bolt" else "trend",
-                if (live) HudDesign.GREEN else HudDesign.CYAN, border = if (live) "#2B7A5A" else "#27445A") {
+                if (live) HudDesign.GREEN else HudDesign.CYAN) {
                 scorecard(game)
             }, 9)
         }
-        chips("Refresh" to { matches.remove(chosen); feedFailed = ""; render() },
+        chips("Refresh" to { matches.remove(chosen); failures.clear(); render() },
             "Sports news" to { command("latest $chosen news today") })
     }
 
@@ -1322,478 +1441,13 @@ class HudActivity : Activity() {
         loadScorecard()
     }
 
-    private fun vortexScreen(missions: List<JSONObject>) {
-        subtitle.text = "AUTONOMOUS MULTI-AGENT ORCHESTRATION"
-        val on = Autopilot.on(this)
-        val running = missions.lastOrNull { it.optString("status") in listOf("PLANNING", "RUNNING") }
-        val agent = steps(running).firstOrNull { it.optString("status") == "RUNNING" }?.optString("agent").orEmpty()
-        val completed = missions.count { it.optString("status") == "COMPLETED" }
-        add(text("SYS_STATUS: ${if (on) "ACTIVE" else "IDLE"}  •  CYCLES: ${Autopilot.cycles(this)}  •  COMPLETED: $completed  •  APPROVAL GATE: ON",
-            10.5f, "#7FE6C4").apply {
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            background = shape("#0E2433", "#2E6A78", 6)
-            setPadding(u(8), u(8), u(8), u(8))
-        }, 6)
-        fun state(name: String) = if (agent == name) "WORKING" else "idle"
-        fun node(x: Float, y: Float, name: String, note: String, color: String) = listOf(
-            ArtLabel(x, y, name, size = 14f, bold = true),
-            ArtLabel(x, y + 15, note, color, 10.5f)
-        )
-        art(ArtView(this, R.drawable.hud_vortex, 119f, 266f, 637f, 868f,
-            node(378f, 290f, "CORE", if (running == null) "SYS: IDLE" else "SYS: ACTIVE", "#7FE6D4") +
-                node(199f, 508f, "RESEARCH", state("RESEARCH"), "#66E0CF") +
-                node(532f, 470f, "PLANNING", if (running?.optString("status") == "PLANNING") "WORKING" else state("PLANNING"), "#8FC4FF") +
-                node(584f, 611f, "CODING", state("CODING"), "#C3A0FF") +
-                node(196f, 716f, "SECURITY", "RISK GATE: ON", "#7FB4FF") +
-                node(526f, 775f, "FINANCE", state("FINANCE"), "#FFC56E"),
-            listOf(
-                ArtSpot(378f, 356f, 45f) { open("HOME") }, ArtSpot(199f, 457f, 45f) { open("SEARCH") },
-                ArtSpot(532f, 417f, 45f) { open("MISSIONS") }, ArtSpot(583f, 560f, 45f) { open("CODE LAB") },
-                ArtSpot(196f, 665f, 45f) { open("SECURITY") }, ArtSpot(526f, 723f, 45f) { open("FINANCE") }
-            ), 378f, 570f, 185f), 4)
-        hero?.busy = running != null
-        permission()
-
-        val task = running ?: missions.lastOrNull()
-        val line = steps(task).take(4)
-        val box = column(text("CURRENT MISSION: " + (task?.let { "\"${it.optString("goal").take(80)}\"" } ?: "None yet"), 11.5f, "#C9DCEC"))
-        if (line.isNotEmpty()) box.addView(PipelineView(this, line.map {
-            Triple(it.optString("agent"), it.optString("status", "PENDING"), "")
-        }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(8) })
-        box.background = shape("#0E1D2C", "#27445A")
-        box.setPadding(u(14), u(12), u(14), u(8))
-        box.setOnClickListener { open("MISSIONS") }
-        add(box, 4)
-
-        val queue = missions.count { it.optString("status") == "WAITING_FOR_APPROVAL" } + Autopilot.proposals(this).size
-        add(row(
-            card("Active tasks", "${active(missions).size}\n\nKnowledge graph\n${Graph.links(this).size} links", "target") { open("MISSIONS") },
-            card("Approval queue", "$queue pending\n\nTimeline\n${Autopilot.events(this).lastOrNull() ?: "No events yet"}", "note", HudDesign.AMBER) {
-                show("Timeline", (Autopilot.proposals(this).map { "Proposed: $it" } + Autopilot.events(this).takeLast(20)).joinToString("\n\n"))
-            }), 10)
-        add(card("Team (${Team.agents(this).size} new agents)", Team.agents(this).joinToString("\n") {
-            "${it.optString("name")}: ${it.optString("job").take(80)}"
-        }.ifEmpty { "No new agents yet." }, "people", HudDesign.PURPLE))
-        chips("Run mission" to { open("MISSIONS") },
-            (if (on) "Stop autopilot" else "Start autopilot") to { Autopilot.set(this, !on); render() },
-            "Financial intel" to { open("FINANCE") }, "Knowledge graph" to { open("GRAPH") },
-            "Rules" to { show("Approved rules", Autopilot.lessons(this).joinToString("\n\n")) },
-            "Improve" to { command("find improvements") })
-    }
-
-    private fun testVoice() {
-        if (WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
-        val box = AlertDialog.Builder(this).setTitle("Voice test").setMessage("Starting…")
-            .setPositiveButton("Close", null).show()
-        // Give the voice service a moment to stop before the test line
-        main.postDelayed({
-            if (!isDestroyed) Providers.diagnose(this) { box.setMessage(it) }
-        }, 600)
-    }
-
-    private fun voiceScreen() {
-        subtitle.text = "VOICE MODE • REAL-TIME SPEECH HUB"
-        val prefs = Brain.prefs(this)
-        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val locked = SpeakerId.enabled(this)
-        val over = prefs.getBoolean("talk_over_v2", false)
-        art(ArtView(this, R.drawable.hud_voice, 102f, 270f, 655f, 735f, listOf(
-            ArtLabel(378f, 302f, "CORE • ${voiceState.uppercase()}", "#8FF0FF", 13f, bold = true, box = true),
-            ArtLabel(133f, 378f, "MIC: ${if (mic) "ALLOWED" else "OFF"}\nVOICE LOCK: ${if (locked) "ON" else "OFF"}", size = 10f, align = -1, box = true),
-            ArtLabel(623f, 624f, "AUDIO FOCUS: ON\nTALK-OVER: ${if (over) "ACTIVE" else "OFF"}", size = 10f, align = 1, box = true),
-            ArtLabel(378f, 716f, "Tap orb to interrupt • Wake-word: \"HEY JARVIS\"", "#B9CFE0", 11.5f, box = true)
-        ), listOf(ArtSpot(378f, 500f, 120f) { talk(WakeWordService.ACTION_INTERRUPT) }), 378f, 500f, 150f))
-        hero?.busy = voiceState == WakeWordService.STATE_THINKING || voiceState == WakeWordService.STATE_SPEAKING
-
-        val line = WaveView(this)
-        wave = line
-        val said = column(text("J.A.R.V.I.S.", 13f, "#7FE9FF", true),
-            text("\"${voiceText.take(600)}\"", 13.5f).apply { setPadding(0, u(9), 0, u(10)) })
-        said.addView(line, LinearLayout.LayoutParams(-1, u(34)))
-        said.background = glowing("#0D1D2E", "#3C86A8")
-        said.setPadding(u(19), u(17), u(19), u(14))
-        add(said, 6, 14)
-        add(card("Test voice", "Tap to hear a test line and see what is wrong.", "speaker", HudDesign.GREEN) { testVoice() }, 10)
-        if (!mic) add(card("Microphone is off", "Tap to allow it.", "warn", HudDesign.AMBER) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-        }, 10)
-        if (Providers.voiceError.isNotEmpty()) add(card("Online voice error", Providers.voiceError.take(160) +
-            "\nThe phone's voice is used until this is fixed.", "warn", HudDesign.AMBER) { screen(KeysActivity::class.java) }, 10)
-        if (locked) add(card("Voice lock is on", "It can reject your own voice. Tap to change it.", "voiceid", HudDesign.AMBER) {
-            voiceLock()
-        }, 10)
-        add(row(
-            card("Voice Selector", "One Fish Audio voice for everything. Tap to change.", "wave") { screen(KeysActivity::class.java) },
-            card("Voice Lock Security", if (locked) "On: answers only your voice" else "Off: answers any voice", "voiceid") { voiceLock() }), 12)
-        add(row(
-            card("Speech-to-Text", "Android speech recognition on this phone", "text") { command("voice log") },
-            card("Ambient Audio Ducking", "Lowers other apps while talking", "speaker") { open("SETTINGS") }), 10)
-        chips("Interrupt" to { talk(WakeWordService.ACTION_INTERRUPT) }, "Change voice" to { screen(KeysActivity::class.java) },
-            "End session" to { talk(WakeWordService.ACTION_STANDBY) },
-            "Talk" to { talk(WakeWordService.ACTION_TALK) }, "Voice log" to { command("voice log") })
-    }
-
-    private fun chatScreen() {
-        subtitle.text = "CHAT • TEXT AND VOICE IN ONE PLACE"
-        val lines = Brain.log.takeLast(100)
-        if (lines.isEmpty()) add(card("No messages yet", "Type below, or tap the microphone.", "chat"), 10)
-        lines.forEach { line ->
-            val mine = line.startsWith("YOU: ")
-            val full = line.substringBefore('\u0002').removePrefix("YOU: ").removePrefix("JARVIS: ")
-            // Sources stay hidden until asked for
-            val words = if (mine) full else full.substringBefore("\n\nSource")
-            val sources = full.substring(words.length).trim()
-            val bubble = text(words, 13.5f).apply {
-                background = shape(if (mine) "#12354A" else "#0E1D2C", if (mine) "#3C86A8" else "#27445A", 12)
-                setPadding(u(14), u(12), u(14), u(12))
-                setTextIsSelectable(true)
-            }
-            body.addView(bubble, LinearLayout.LayoutParams(-2, -2).apply {
-                gravity = if (mine) Gravity.END else Gravity.START
-                topMargin = u(8)
-                marginStart = u(if (mine) 70 else 18)
-                marginEnd = u(if (mine) 18 else 40)
-            })
-            if (sources.isNotEmpty()) body.addView(text("Show sources", 11.5f, "#8FE9FF").apply {
-                setPadding(u(14), u(6), u(14), u(4))
-                setOnClickListener { show("Sources", sources) }
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(18) })
-        }
-        if (busy) add(text(Brain.stage.ifEmpty { "JARVIS is working…" }, 12f, "#8FA6BA"), 10)
-        if (!input.hasFocus()) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-    }
-
-    private fun missionScreen(missions: List<JSONObject>) {
-        subtitle.text = "MISSION CONTROL • AUTONOMOUS EXECUTION HUB"
-        val task = active(missions).lastOrNull() ?: missions.lastOrNull()
-        val all = steps(task)
-        add(text("Current Objective", 18f, HudDesign.WHITE, true), 12)
-        add(text(task?.let { "Mission ID #${it.getLong("id") % 10000}: ${it.optString("goal").take(140)}" }
-            ?: "No mission yet. Type an objective below.", 12f, "#9DB2C4"), 6)
-        art(ArtView(this, R.drawable.hud_mission, 104f, 348f, 653f, 590f, coreX = 378f, coreY = 452f, coreRadius = 92f), 4)
-        hero?.busy = task?.optString("status") == "RUNNING"
-        // The timeline sits on the artwork, as in the design
-        val shownSteps = all.take(5).map {
-            Triple(it.optString("agent"), it.optString("status", "PENDING"), it.optString("task"))
-        }.ifEmpty { listOf("PLANNING", "RESEARCH", "STRATEGY", "REVIEW", "RESULT").map { Triple(it, "PENDING", "") } }
-        body.addView(PipelineView(this, shownSteps), LinearLayout.LayoutParams(-1, -2).apply { topMargin = -u(166); bottomMargin = u(48) })
-        val done = all.count { it.optString("status") == "DONE" }
-        val percent = if (all.isEmpty()) 0 else done * 100 / all.size
-        add(FrameLayout(this).apply {
-            addView(View(context).apply { setBackgroundColor(argb("#2A4358")) }, FrameLayout.LayoutParams(-1, maxOf(1, u(2))))
-            addView(View(context).apply { setBackgroundColor(argb("#55DDFF")) }, FrameLayout.LayoutParams(u(520 * percent / 100), maxOf(1, u(3))))
-        }, 4)
-        add(text("PROGRESS: $percent%  •  STEPS: $done/${all.size}  •  STATUS: ${task?.optString("status") ?: "IDLE"}", 10.5f, "#8FA6BA")
-            .apply { gravity = Gravity.CENTER }, 8)
-
-        permission()
-        add(text("Active Tasks & Sub-Agent Assignments", 17f, HudDesign.WHITE, true), 18)
-        val marks = mapOf("RESEARCH" to "search", "PLANNING" to "calendar", "CODING" to "code", "REVIEW" to "shield")
-        val cards = listOf("RESEARCH", "PLANNING", "CODING", "REVIEW").map { name ->
-            val step = all.lastOrNull { it.optString("agent") == name }
-            val state = step?.optString("status") ?: "IDLE"
-            card("${name.lowercase().replaceFirstChar { it.uppercase() }} • ${state.lowercase().replaceFirstChar { it.uppercase() }}",
-                step?.optString("task")?.take(110) ?: "No task in this mission.", marks.getValue(name),
-                when (state) { "DONE" -> HudDesign.GREEN; "FAILED" -> HudDesign.RED; "PENDING" -> HudDesign.AMBER; else -> HudDesign.CYAN }) {
-                screen(MissionsActivity::class.java)
-            }
-        }
-        add(row(cards[0], cards[1]), 10)
-        add(row(cards[2], cards[3]), 10)
-        approval(missions)
-        chips("New mission" to { fill("") }, "Mission history" to { screen(MissionsActivity::class.java) },
-            "Pause all" to { active(missions).forEach { Missions.pause(this, it.getLong("id")) }; render() },
-            "Audit log" to { show("Audit log", audit()) })
-    }
-
-    /** Live share prices for the strip, only with your own Finnhub key. */
-    private fun prices() {
-        if (!Vault.has(this, "finnhub") || System.currentTimeMillis() - quotesAt < 300_000) return
-        quotesAt = System.currentTimeMillis()
-        val tracked = Skills.watched(this).filter { it.optString("kind") == "stocks" }.map { it.optString("name").uppercase() }
-        val symbols = (listOf(ticker.uppercase()) + tracked + listOf("AAPL", "AMD", "MSFT")).distinct().take(5)
-        Thread {
-            val found = symbols.mapNotNull { symbol ->
-                Regex("\\(([+-][0-9.]+%)").find(Providers.quote(applicationContext, symbol))?.let { symbol to it.groupValues[1] }
-            }
-            main.post {
-                quotes.clear()
-                found.forEach { quotes[it.first] = it.second }
-                if (!isDestroyed && tab == "FINANCE" && !input.hasFocus()) render()
-            }
-        }.start()
-    }
-
-    private fun financeScreen() {
-        subtitle.text = "FINANCIAL INTELLIGENCE • SEC EDGAR & INSIDERS"
-        prices()
-        val box = field(ticker, "Ticker or company").apply {
-            typeface = Typeface.DEFAULT_BOLD
-            addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { ticker = s.toString().trim() }
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            })
-        }
-        add(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape("#101F30", "#335269", 10)
-            setPadding(u(16), u(12), u(16), u(12))
-            addView(icon("search", "#B9CFE0", 26))
-            addView(column(text("ENTER TICKER OR COMPANY:", 10.5f, "#8FA6BA"), box.apply { setPadding(0, u(5), 0, 0) }),
-                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(14) })
-            addView(icon("wave", "#6FD6FF", 28))
-        }, 6)
-        val strip = SpannableStringBuilder()
-        quotes.forEach { (symbol, change) ->
-            if (strip.isNotEmpty()) strip.append("  •  ")
-            strip.append("$symbol ")
-            val start = strip.length
-            strip.append(change)
-            strip.setSpan(ForegroundColorSpan(argb(if (change.startsWith("-")) HudDesign.RED else HudDesign.GREEN)),
-                start, strip.length, 0)
-        }
-        add(text("", 13.5f, "#C9DCEC").apply {
-            text = if (strip.isNotEmpty()) strip
-                else if (Vault.has(context, "finnhub")) "Loading share prices…" else "Add a Finnhub key for live share prices"
-            gravity = Gravity.CENTER
-            setSingleLine(true)
-            setBackgroundColor(argb("#0E2030"))
-            setPadding(u(8), u(8), u(8), u(8))
-            setOnClickListener { if (!Vault.has(context, "finnhub")) screen(KeysActivity::class.java) }
-        }, 8, 0)
-        val trades = { command("insider trades $ticker") }
-        val filings = { command("filings $ticker") }
-        val summary = { command("summarize annual report $ticker") }
-        val risks = { command("risks for $ticker") }
-        add(NetView(this, 344f, listOf(
-            GraphNode(278f, 172f, 40f, "#5ADCFF", "", "${ticker.uppercase().take(8)}", tap = filings),
-            GraphNode(352f, 58f, 13f, "#4FE3FF", "", "Filings 10-K / 10-Q", tap = filings),
-            GraphNode(176f, 96f, 13f, "#FFBE55", "", "SEC Form 4:\nInsiders", tap = trades),
-            GraphNode(403f, 168f, 13f, "#5AA8FF", "", "Risk check", tap = risks),
-            GraphNode(178f, 250f, 13f, "#49E6C0", "", "Annual report\nsummary", tap = summary),
-            GraphNode(344f, 278f, 13f, "#B58AFF", "", "Knowledge graph") { open("GRAPH") }
-        )), 2, 0)
-        add(row(
-            card("SEC Filing Analyzer", "Summary of the latest 10-K or 10-Q", "doc", "#6FC4FF", click = summary),
-            card("Insider Transaction Intelligence", "Form 4 filings: reported buys and sales", "chart", "#B58AFF", click = trades)), 6)
-        add(row(
-            card("Indian Markets (NSE/BSE)", "No NSE/BSE data source is connected yet", "globe", "#49E6C0"),
-            card("Risk & Exposure Audit", "Four basic warning signs from yearly figures", "shield", HudDesign.AMBER, click = risks)), 10)
-        chips("Compare tickers" to {
-            val other = EditText(this).apply { hint = "Second company" }
-            AlertDialog.Builder(this).setTitle("Compare $ticker with").setView(other)
-                .setPositiveButton("Compare") { _, _ -> command("compare companies $ticker and ${other.text}") }
-                .setNegativeButton("Cancel", null).show()
-        }, "Insider trades" to trades, "Read 10-K/Q" to filings, "Knowledge graph" to { open("GRAPH") },
-            "Research desk" to { screen(FinanceActivity::class.java) })
-    }
-
-    private fun graphScreen() {
-        subtitle.text = "KNOWLEDGE GRAPH • ENTITY RELATIONSHIPS"
-        val all = Graph.links(this)
-        val links = if (filter.isEmpty()) all else all.filter {
-            it.fromType.equals(filter, true) || it.toType.equals(filter, true)
-        }
-        val count = links.flatMap { listOf(it.from, it.to) }.groupingBy { it }.eachCount()
-        val centre = picked.takeIf { it in count } ?: count.maxByOrNull { it.value }?.key.orEmpty()
-        fun touching(name: String) = links.filter { it.from == name || it.to == name }
-        fun other(link: Graph.Link, name: String) = if (link.from == name) link.to else link.from
-        fun mark(name: String): String {
-            val type = links.firstOrNull { it.from == name }?.fromType ?: links.firstOrNull { it.to == name }?.toType.orEmpty()
-            return when {
-                type.contains("person", true) || type.contains("insider", true) -> "person"
-                type.contains("filing", true) -> "doc"
-                type.contains("company", true) -> "nodes"
-                else -> "link"
-            }
-        }
-        fun pick(name: String): () -> Unit = { picked = name; render() }
-        val colors = listOf("#FFBD58", "#4FD8FF", "#5AA8FF", "#B58AFF", "#49E6C0", "#9DB2C4")
-        val nodes = ArrayList<GraphNode>()
-        if (centre.isNotEmpty()) {
-            nodes.add(GraphNode(278f, 262f, 27f, "#6FE6FF", "nodes", centre.take(22), tap = pick(centre)))
-            val near = touching(centre).map { other(it, centre) }.distinct().filter { it != centre }.takeLast(6)
-            near.forEachIndexed { i, name ->
-                val angle = -2.4 + i * 6.283 / maxOf(near.size, 1)
-                val x = 278f + 128f * cos(angle).toFloat()
-                val y = 262f + 128f * sin(angle).toFloat()
-                val color = colors[i % colors.size]
-                val parent = nodes.size
-                nodes.add(GraphNode(x, y, 20f, color, mark(name), name.take(18), 0,
-                    touching(centre).first { other(it, centre) == name }.how.take(24), pick(name)))
-                // Second ring: what this neighbour connects to
-                touching(name).map { other(it, name) }.distinct().filter { it != centre && it !in near }.take(2)
-                    .forEachIndexed { n, next ->
-                        val turn = angle + if (n == 0) -0.34 else 0.34
-                        nodes.add(GraphNode(278f + 222f * cos(turn).toFloat(), 262f + 212f * sin(turn).toFloat(), 14f, color,
-                            mark(next), next.take(14), parent, tap = pick(next)))
-                    }
-            }
-            add(NetView(this, 524f, nodes), 2, 0)
-        } else add(card("No links yet", "Run Filings or Insiders on a company first. The graph is built from real results.", "nodes") {
-            open("FINANCE")
-        }, 10)
-
-        val types = all.flatMap { listOf(it.fromType, it.toType) }.filter { it.isNotBlank() }.distinct().take(5)
-        if (types.isNotEmpty()) chips(*types.map { type ->
-            ((if (type == filter) "■ " else "□ ") + type) to { filter = if (filter == type) "" else type; render() }
-        }.toTypedArray(), bracket = false, top = 4)
-        if (centre.isNotEmpty()) add(row(
-            card("Selected node: ${centre.take(18)}", touching(centre).takeLast(4).joinToString("\n") {
-                "${it.how} → ${other(it, centre)}"
-            }, "people") {
-                show(centre, touching(centre).joinToString("\n\n") { "${it.from} → ${it.how} → ${it.to}" })
-            },
-            card("Cross-Entity Intelligence", "${count.size} entities and ${links.size} links" +
-                count.filter { it.value > 1 && it.key != centre }.keys.take(3).joinToString(", ")
-                    .let { if (it.isEmpty()) "" else "\nShared: $it" }, "link", HudDesign.PURPLE)), 10)
-        chips("Explore graph" to { screen(GraphActivity::class.java) }, "Verify disclosures" to { open("FINANCE") },
-            "Audit graph" to { show("Latest links", links.takeLast(30).joinToString("\n") { "${it.from} → ${it.how} → ${it.to}" }) },
-            bracket = false)
-    }
-
-    private fun memoryScreen() {
-        subtitle.text = "PERSISTENT COGNITIVE MEMORY BANK"
-        val memories = Memory.get(this).all()
-        val links = Graph.links(this).size
-        val lessons = Autopilot.lessons(this)
-        fun tag(x: Float, y: Float, words: String) = ArtLabel(x, y, words, "#C9DCEC", 10f, box = true)
-        art(ArtView(this, R.drawable.hud_memory, 104f, 270f, 653f, 632f, listOf(
-            tag(221f, 374f, "EPISODIC TRACES"), tag(556f, 372f, "USER PREFERENCES"),
-            tag(218f, 548f, "FACTUAL GRAPH"), tag(555f, 563f, "AGENT LEARNED RULES")
-        ), coreX = 378f, coreY = 458f, coreRadius = 118f))
-        add(text("PERSISTENCE MATRIX  •  ${memories.size} SAVED  •  ${Autopilot.freeGb(this)} GB FREE", 10.5f, "#8FA6BA")
-            .apply { gravity = Gravity.CENTER }, 2)
-        add(row(
-            card("User Preferences & Habits", "${memories.size} saved\n${memories.lastOrNull()?.second?.take(60) ?: "Say: remember that…"}",
-                "people", "#4FE3D0", "#10262F", "#2B6A70") { show("Memories", memories.joinToString("\n\n") { it.second }) },
-            card("Factual Knowledge Graph", "$links linked entities from SEC filings and research", "nodes", "#6FA8FF",
-                "#10213A", "#2F558A") { open("GRAPH") }), 14)
-        add(row(
-            card("Autopilot Lessons & Rules", "${lessons.size} approved rules\n${lessons.lastOrNull()?.take(60).orEmpty()}",
-                "spark", HudDesign.AMBER, "#251E18", "#7C5A2A") { show("Rules", lessons.joinToString("\n\n")) },
-            card("Document & Context Cache", "${Skills.libraryCount(this)} library documents\n${Brain.log.size} chat lines",
-                "doc", "#B58AFF", "#1E1934", "#5C438A") { command("my library") }), 10)
-
-        val query = field("", "Search memory, entities, or rules…").apply {
-            background = shape("#152537", "#34536B", 8)
-            setPadding(u(14), u(12), u(14), u(12))
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setOnEditorActionListener { view, _, _ ->
-                show("Matches", Memory.get(context).find(view.text.toString()).joinToString("\n\n") { it.second })
-                true
-            }
-        }
-        val finder = column(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(icon("search", "#B9E8FF", 20))
-            addView(text("SEARCH MEMORY BANK", 13f, HudDesign.WHITE, true), LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(9) })
-        })
-        finder.addView(query, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(12) })
-        finder.addView(text("RECENT MEMORIES:\n" + memories.takeLast(3).reversed().joinToString("\n") { "• \"${it.second.take(52)}\"" }
-            .ifEmpty { "• none yet" }, 11f, "#8FA6BA").apply { setPadding(0, u(12), 0, 0) })
-        finder.background = shape("#0E1D2C", "#27445A")
-        finder.setPadding(u(15), u(14), u(15), u(14))
-        add(finder, 10)
-        chips("Search graph" to { open("GRAPH") }, "Import memories" to { addMenu() },
-            "Chat history" to { open("CHAT") }, "Audit log" to { show("Audit log", audit()) })
-    }
-
-    private fun searchScreen() {
-        subtitle.text = "UNIVERSAL SEARCH • MULTI-PHASE WEB DISCOVERY"
-        val query = field("", "Search web, filings, memory or code…").apply {
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setOnEditorActionListener { view, _, _ -> command("search ${view.text}"); true }
-        }
-        val head = column(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape("#132539", "#4FD8FF", 9)
-            setPadding(u(13), u(13), u(13), u(13))
-            addView(icon("search", "#B9E8FF", 22))
-            addView(query, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(10) })
-        })
-        val sources = LinearLayout(this)
-        listOf("Web (Tavily)" to "search ", "SEC EDGAR" to "filings ", "Memory Bank" to "what do you remember about ",
-            "Library" to "ask library ", "Code" to "write code to ").forEach { (name, start) ->
-            sources.addView(text(name, 11f, "#C9DCEC").apply {
-                background = shape("#14273A", "#33536C", 14)
-                setPadding(u(10), u(7), u(10), u(7))
-                setOnClickListener { fill(start) }
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = u(7) })
-        }
-        head.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(sources) },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(11) })
-        head.background = shape("#0E1D2C", "#27445A")
-        head.setPadding(u(11), u(11), u(11), u(11))
-        add(head, 6)
-        val state = if (busy) "WORKING" else "READY"
-        fun phase(n: Int, x: Float, y: Float, name: String, color: String, align: Int) = listOf(
-            ArtLabel(x, y, "Phase $n", color, 11.5f, align, true),
-            ArtLabel(x, y + 15, name, size = 11.5f, align = align, bold = true),
-            ArtLabel(x, y + 44, state, color, 10f, align)
-        )
-        art(ArtView(this, R.drawable.hud_search, 104f, 382f, 653f, 755f,
-            phase(1, 256f, 482f, "Intent &\nEntities", "#6FD6FF", 1) +
-                phase(2, 492f, 437f, "Multi-Query\nDispersal", "#6FD6FF", -1) +
-                phase(3, 534f, 558f, "Source\nReading", "#4FE3A8", -1) +
-                phase(4, 248f, 640f, "Fact\nVerification", HudDesign.AMBER, 1) +
-                phase(5, 494f, 668f, "Synthesis &\nBriefing", "#4FE3A8", -1),
-            coreX = 378f, coreY = 573f, coreRadius = 104f), 4)
-        add(row(
-            card("Synthesis Brief", "Ask a question above. The answer and its sources appear below.", "doc") { fill("search ") },
-            card("Verified Sources (Tavily)", "Sources are listed with each answer", "globe") { open("SETTINGS") }), 6)
-        add(row(
-            card("Entities Extracted & Linked", "${Graph.links(this).size} links in the knowledge graph", "nodes") { open("GRAPH") },
-            card("Cross-Verification Audit", "Add the word verify to cross-check claims", "checkring", HudDesign.GREEN) { fill("verify ") }), 10)
-        chips("Tech news" to { command("latest news about technology in India") }, "Explore source graph" to { open("GRAPH") },
-            "Send to mission hub" to { open("MISSIONS") }, bracket = false)
-    }
-
-    private fun securityScreen(missions: List<JSONObject>) {
-        subtitle.text = "SECURITY GATE • RISK CLASSIFICATION & AUDIT"
-        fun ring(y: Float, head: String, words: String, color: String) = listOf(
-            ArtLabel(378f, y, head, color, 11.5f, bold = true),
-            ArtLabel(378f, y + 13, words, "#D5E2EE", 10f)
-        )
-        val pending = missions.count { it.optString("status") in listOf("WAITING_FOR_APPROVAL", Missions.ASK) }
-        art(ArtView(this, R.drawable.hud_security, 88f, 250f, 668f, 690f,
-            listOf(ArtLabel(378f, 492f, "RISK GATEWAY:\nOPERATIONAL", "#8FE9FF", 11.5f, bold = true),
-                ArtLabel(660f, 318f, "• ASK BEFORE TASKS\n• EXACT-TEXT APPROVAL\n• NEW KEYS ENCRYPTED\n• PENDING: $pending", "#B9CFE0", 9.5f, 1)) +
-                ring(537f, "LOW RISK: AUTO-PERMITTED", "(Web search, read, save a new report)", "#5FF0A8") +
-                ring(580f, "MEDIUM RISK: CONFIRMATION", "(Running a new task)", "#FFBD58") +
-                ring(627f, "HIGH RISK: APPROVAL MANDATORY", "(Sharing results, sending automation)", "#FF7A70"),
-            coreX = 378f, coreY = 420f, coreRadius = 95f))
-        val before = body.childCount
-        permission()
-        if (!approval(missions) && Missions.needingPermission(this) == null) add(card("No approval waiting",
-            "Deleting files, sending messages, installing and spending money are not available to autopilot.",
-            "checkring", HudDesign.GREEN, "#10241F", "#2B7A5A"), if (body.childCount > before) 10 else 2)
-        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        add(row(
-            card("Risk Evaluation Log", Autopilot.events(this).takeLast(4).joinToString("\n") { "• ${it.take(70)}" }
-                .ifEmpty { "No events yet." }, "checkring") { show("Audit log", audit()) },
-            card("Access Tokens & Privacy", "• Microphone: ${if (mic) "allowed" else "off"}\n" +
-                "• Over other apps: ${if (Settings.canDrawOverlays(this)) "allowed" else "off"}\n" +
-                "• Added keys: encrypted\n• Gemini/Tavily: app storage", "lock") { screen(KeysActivity::class.java) }), 10)
-        chips("Audit log" to { show("Audit log", audit()) },
-            "Security policies" to { show("Policy", "Low risk runs by itself. A new task needs your permission. Sharing or sending needs approval of the exact text.") },
-            "Access tokens" to { screen(KeysActivity::class.java) }, "Scan system" to { command("background check") })
-    }
 
     private fun settingsScreen() {
-        subtitle.text = "SYSTEM SETTINGS & COGNITIVE DIAGNOSTICS"
+        
         val prefs = Brain.prefs(this)
         val strong = prefs.getString("smart_model", "gemini-3.8-flash").orEmpty()
         val fast = prefs.getString("model", "gemini-3.5-flash-lite").orEmpty()
         val talkOver = prefs.getBoolean("talk_over_v2", false)
-        art(ArtView(this, R.drawable.hud_settings, 103f, 246f, 653f, 492f, listOf(
-            ArtLabel(266f, 296f, "PRIMARY REASONING:\n$strong", size = 9.5f, align = 1),
-            ArtLabel(484f, 276f, "FALLBACK:\n$fast", size = 9.5f, align = -1),
-            ArtLabel(266f, 444f, "WAKE-WORD ENGINE:\nOPENWAKEWORD", size = 9.5f, align = 1),
-            ArtLabel(482f, 444f, "TALK-OVER:\n${if (talkOver) "ACTIVE" else "OFF"}", size = 9.5f, align = -1)
-        ), coreX = 378f, coreY = 372f, coreRadius = 78f))
         add(text("BATTERY: ${Autopilot.battery(this)}%  •  FREE: ${Autopilot.freeGb(this)} GB", 10f, "#8FA6BA")
             .apply { gravity = Gravity.CENTER }, 0)
 
@@ -1865,7 +1519,7 @@ class HudActivity : Activity() {
                 .setNegativeButton("Cancel", null)
                 .show()
         }
-        agents.line("High-Risk Actions", "ALWAYS ASK", null) { open("SECURITY") }
+        agents.line("High-Risk Actions", "ALWAYS ASK", null) { show("Audit log", audit()) }
         add(agents, 10)
 
         val system = section("System Automation & Background Service")
@@ -1885,6 +1539,10 @@ class HudActivity : Activity() {
             card("Activity", "Which model answered", "clock") {
                 show("Activity", Brain.activity(this).joinToString("\n\n"))
             }), 10)
+        add(row(card("Missions", "Plans and approvals") { screen(MissionsActivity::class.java) },
+            card("Memories", "What JARVIS saved") { memories() }), 10)
+        add(row(card("Audit log", "Missions and background work") { show("Audit log", audit()) },
+            card("API keys", "Voice, search and AI") { screen(KeysActivity::class.java) }), 10)
         val online = Brain.prefs(this).getBoolean("cloud_hearing", true)
         chips((if (online) "Online hearing: on" else "Online hearing: off") to {
             Brain.prefs(this).edit().putBoolean("cloud_hearing", !online).apply(); render()
@@ -1892,84 +1550,56 @@ class HudActivity : Activity() {
         chips("Background check" to { command("background check") }, "Voice log" to { command("voice log") },
             "Clear chat" to { command("clear chat") })
     }
-    private fun show(title: String, value: String) =
-        AlertDialog.Builder(this).setTitle(title).setMessage(value.ifEmpty { "Nothing yet." })
-            .setPositiveButton("Close", null).show()
 
-    private fun audit() = Missions.all(this).takeLast(5).joinToString("\n\n") { task ->
-        val log = task.optJSONArray("log") ?: JSONArray()
-        task.optString("goal") + "\n" + (0 until log.length()).joinToString("\n") { log.getString(it) }
-    } + "\n\n" + Autopilot.events(this).takeLast(15).joinToString("\n")
-
-    /** Fills the input bar so you only type the missing part. */
-    private fun fill(start: String) {
-        input.setText(start)
-        input.setSelection(start.length)
-        input.requestFocus()
-        getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(input, 0)
+    private fun speak(words: String, done: () -> Unit = {}) {
+        // While a voice conversation is running, the voice service does the talking
+        if (WakeWordService.conversing) return done()
+        val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(20000)
+        Providers.speak(this, clean, { done() }, { done() })
     }
 
-    private fun skillsScreen() {
-        subtitle.text = "SKILLS"
-        add(card("Tap a card", "Cards ending in … fill the bar below; finish the line and press send.", "spark"), 4)
-        add(card("Learn a new skill…", "JARVIS writes it, tests it and asks before installing", "spark", HudDesign.PURPLE) {
-            fill("learn a skill that ")
-        }, 10)
-        SkillFactory.installed(this).forEach { skill ->
-            add(card(skill.optString("trigger"), skill.optString("description"), accent = HudDesign.PURPLE) {
-                fill(skill.optString("trigger") + " ")
-            }, 10)
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 2) return render()
+        standby()
+    }
+
+    /** Wait for "Hey JARVIS" once the greeting is over. */
+    private fun standby() {
+        if (visible && Brain.prefs(this).getBoolean("auto_listen", true) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) talk(WakeWordService.ACTION_STANDBY)
+    }
+
+    private fun askPermissions() {
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CALENDAR,
+            Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        val prefs = Brain.prefs(this)
+        if (missing.isNotEmpty() && !prefs.getBoolean("asked_home", false)) {
+            prefs.edit().putBoolean("asked_home", true).apply()
+            requestPermissions(missing.toTypedArray(), 1)
         }
-        add(row(card("Track a stock…", "New SEC filing alerts") { fill("track stock ") },
-            card("Track a topic…", "New headline alerts", accent = HudDesign.BLUE) { fill("track topic ") }), 10)
-        add(row(card("Library (${Skills.libraryCount(this)})", "Show saved documents", accent = HudDesign.PURPLE) { command("my library") },
-            card("Ask library…", "Answers from your documents", accent = HudDesign.PURPLE) { fill("ask library ") }), 10)
-        add(row(card("Study…", "Makes flashcards", accent = HudDesign.GREEN) { fill("study ") },
-            card("Quiz me", "${Skills.cardCount(this)} cards saved", accent = HudDesign.GREEN) { command("quiz me") }), 10)
-        add(row(card("Focus 25", "Timer with alert", accent = HudDesign.AMBER) { command("focus 25") },
-            card("Budget", "Month's spending", accent = HudDesign.AMBER) { command("my budget") }), 10)
-        add(row(card("Phone vitals", "Heat, RAM, storage") { command("vitals") },
-            card("Translate…", "Any language", accent = HudDesign.BLUE) { fill("translate to hindi: ") }), 10)
-        add(row(card("Self-test", "What works, what fails", accent = HudDesign.RED) { command("self test") },
-            card("Review my day", "Missions, focus, money", accent = HudDesign.GREEN) { command("review my day") }), 10)
-        chips("Show answer" to { command("show answer") }, "Got it" to { command("got it") },
-            "Missed it" to { command("missed it") }, "Watchlist" to { command("my watchlist") },
-            "Check now" to { command("check watchlist") }, "Stop focus" to { command("stop focus") })
     }
 
-    private fun codeScreen() {
-        subtitle.text = "CODING AGENT • AUTONOMOUS DEVELOPMENT LAB"
-        val written = answers.remove("CODE LAB")
-        if (written != null) answers["CODE LAB"] = written
-        art(ArtView(this, R.drawable.hud_code, 102f, 258f, 655f, 628f, listOf(
-            ArtLabel(128f, 335f, "com/jarvis/wakeword/\nCode Lab", size = 10f, align = -1, box = true),
-            ArtLabel(628f, 322f, if (busy) "WRITING CODE…" else "READY", "#7FF0D0", 10f, 1, box = true),
-            ArtLabel(132f, 551f, "Kotlin / Android", size = 10f, align = -1, box = true),
-            ArtLabel(628f, 544f, "BUILD: GITHUB ACTIONS\nPHONE TESTS: NONE\nSTATUS: NOT VERIFIED", "#B9CFE0", 9.5f, 1, box = true)
-        ), coreX = 378f, coreY = 445f, coreRadius = 125f))
-        val box = column(
-            text("Latest code • not built or tested", 12f, "#C9DCEC", true),
-            text(written?.takeIf { it != "Working…" }?.take(4000)
-                ?: "Describe what you need in the bar below.\nThe coding agent writes it here.", 11.5f, "#B9E8D8").apply {
-                typeface = Typeface.MONOSPACE
-                setPadding(0, u(12), 0, 0)
-                setTextIsSelectable(true)
-            })
-        box.background = shape("#0B1724", "#2B465C")
-        box.setPadding(u(14), u(13), u(14), u(14))
-        answerView = box
-        add(box, 8)
-        add(row(
-            card("Sandbox & Security Gate", "The agent only writes text. It cannot run or push code.", "shield", HudDesign.GREEN)), 10)
-        chips("Copy" to {
-            getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("code", answers["CODE LAB"].orEmpty()))
-        }, "Save" to {
-            val value = answers["CODE LAB"]
-            if (value != null && !busy) {
-                val ok = Extras.download(this, "jarvis-code-${System.currentTimeMillis()}.txt", "text/plain") { it.write(value.toByteArray()) }
-                show("Save", if (ok) "Saved in Downloads." else "Could not save.")
+    /** Checks the system in the background, then greets you. No opening screen. */
+    private fun boot() {
+        checking = true
+        Thread {
+            val result = Startup.run(applicationContext)
+            val words = Startup.greeting(applicationContext, result)
+            main.post {
+                checking = false
+                if (isDestroyed) return@post
+                report = result
+                greeting = words
+                bootedAt = SystemClock.elapsedRealtime()
+                render()
+                speak(words) { standby() }
+                askPermissions()
             }
-        }, "Self test" to { command("self test") })
+        }.start()
     }
+
 }
