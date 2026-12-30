@@ -17,12 +17,11 @@ import org.json.JSONArray
 object Dialogs {
 
     fun keys(activity: Activity, saved: () -> Unit = {}) {
-        val prefs = Brain.prefs(activity)
         fun field(label: String, key: String) = EditText(activity).apply {
             hint = label
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(prefs.getString(key, ""))
+            setText(Keys.get(activity, key))
         }
         val gemini = field("Gemini API key", "gemini")
         val tavily = field("Tavily API key", "tavily")
@@ -35,8 +34,12 @@ object Dialogs {
         }
         AlertDialog.Builder(activity).setTitle("Gemini and Tavily keys").setView(box)
             .setPositiveButton("Save") { _, _ ->
-                prefs.edit().putString("gemini", gemini.text.toString().trim())
-                    .putString("tavily", tavily.text.toString().trim()).apply()
+                val first = Keys.set(activity, "gemini", gemini.text.toString())
+                val second = Keys.set(activity, "tavily", tavily.text.toString())
+                if (!first || !second) android.widget.Toast.makeText(
+                    activity, "A key could not be saved securely. Nothing was lost; try again.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
                 saved()
             }
             .setNegativeButton("Cancel", null).show()

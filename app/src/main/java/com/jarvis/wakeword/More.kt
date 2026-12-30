@@ -183,7 +183,7 @@ object More {
     /** Reads the last answer with a Gemini voice. Returns a short status. */
     private fun speak(context: Context): String {
         val prefs = Brain.prefs(context)
-        val key = prefs.getString("gemini", "").orEmpty()
+        val key = Keys.get(context, "gemini")
         if (key.isBlank()) return "Please add your Gemini API key in Settings."
         val last = Brain.log.lastOrNull { it.startsWith("JARVIS: ") }
             ?.let { Brain.textOf(it).removePrefix("JARVIS: ") }

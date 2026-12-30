@@ -338,8 +338,8 @@ object Skills {
             "${if (ok) "PASS" else "FAIL"}  $name${if (note.isEmpty()) "" else ": $note"}"
         val lines = mutableListOf(
             line("Internet", online(context)),
-            line("Gemini key", !prefs.getString("gemini", "").isNullOrBlank()),
-            line("Tavily key", !prefs.getString("tavily", "").isNullOrBlank()),
+            line("Gemini key", Keys.has(context, "gemini")),
+            line("Tavily key", Keys.has(context, "tavily")),
             line("SEC email", !prefs.getString("sec_email", "").isNullOrBlank()),
             line("Microphone", context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED),
             line("Notifications", Notify.allowed(context)),

@@ -31,7 +31,8 @@ object AgentTools {
         (message.trim().startsWith("remind me", true) && !TIMED.containsMatchIn(message)))
 
     fun ready(context: Context) = !Offline.active(context) &&
-        !Brain.prefs(context).getString("gemini", "").isNullOrBlank()
+        Routing.allows(Brain.prefs(context).getString("ai_provider", "auto").orEmpty(), "gemini") &&
+        Keys.has(context, "gemini")
 
     /** Handles yes or no for a waiting action. Any other message drops it. */
     fun approval(message: String): String? {
@@ -104,7 +105,7 @@ object AgentTools {
         var links = ""
         val tools = tools(context, search) { links = it }
         val prefs = Brain.prefs(context)
-        val key = prefs.getString("gemini", "").orEmpty()
+        val key = Keys.get(context, "gemini")
         val model = prefs.getString("model", "").orEmpty().ifBlank { "gemini-3.5-flash-lite" }
 
         val declarations = JSONArray()

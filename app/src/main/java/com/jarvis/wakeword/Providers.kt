@@ -37,11 +37,11 @@ object Vault {
         }.generateKey()
     }
 
-    fun put(context: Context, name: String, value: String) {
-        if (value.isBlank()) return store(context).edit().remove(name).apply()
+    fun put(context: Context, name: String, value: String): Boolean {
+        if (value.isBlank()) return store(context).edit().remove(name).commit()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secret()) }
         val sealed = cipher.iv + cipher.doFinal(value.trim().toByteArray())
-        store(context).edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        return store(context).edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
     }
 
     fun get(context: Context, name: String): String = runCatching {

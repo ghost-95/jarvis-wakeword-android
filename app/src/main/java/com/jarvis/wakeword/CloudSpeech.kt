@@ -32,7 +32,7 @@ object CloudSpeech {
         val net = context.getSystemService(ConnectivityManager::class.java)
         val online = net.getNetworkCapabilities(net.activeNetwork)
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        return online && (Vault.has(context, "groq") || !prefs.getString("gemini", "").isNullOrBlank())
+        return online && (Vault.has(context, "groq") || Keys.has(context, "gemini"))
     }
 
     fun start(
@@ -128,7 +128,7 @@ object CloudSpeech {
                 problem = e.message ?: "Groq failed."
             }
         }
-        val key = Brain.prefs(context).getString("gemini", "").orEmpty()
+        val key = Keys.get(context, "gemini")
         check(key.isNotBlank()) { problem }
         val model = Brain.prefs(context).getString("model", "").orEmpty().ifBlank { "gemini-3.5-flash-lite" }
         val parts = JSONArray()

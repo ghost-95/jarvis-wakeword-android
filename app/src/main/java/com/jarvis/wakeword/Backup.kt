@@ -17,9 +17,7 @@ import java.util.Locale
 /** Phase 6: saves everything JARVIS knows to one file, and brings it back on any phone. */
 object Backup {
     private const val SAVE = 7401
-    private const val SAVE_NO_KEYS = 7402
     private const val RESTORE = 7403
-    private val secrets = setOf("gemini", "tavily")
 
     /**
      * Extra files to keep in the backup, for data that is not stored in Brain.prefs
@@ -28,11 +26,11 @@ object Backup {
     var files: (Context) -> List<File> = { emptyList() }
 
     fun show(activity: Activity) {
-        val options = arrayOf("Save a backup", "Save a backup without API keys", "Restore from a backup")
+        val options = arrayOf("Save a backup (without API keys)", "Restore from a backup")
         AlertDialog.Builder(activity)
             .setTitle("Backup and restore")
             .setItems(options) { _, choice ->
-                if (choice == 2) {
+                if (choice == 1) {
                     val pick = Intent(Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                     launch(activity, pick, RESTORE)
@@ -41,7 +39,7 @@ object Backup {
                     val create = Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
                         .putExtra(Intent.EXTRA_TITLE, "jarvis-backup-$day.json")
-                    launch(activity, create, if (choice == 0) SAVE else SAVE_NO_KEYS)
+                    launch(activity, create, SAVE)
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -56,7 +54,7 @@ object Backup {
 
     /** Call from the activity's onActivityResult. True when the result belonged to a backup. */
     fun onResult(activity: Activity, code: Int, result: Int, data: Intent?): Boolean {
-        if (code != SAVE && code != SAVE_NO_KEYS && code != RESTORE) return false
+        if (code != SAVE && code != RESTORE) return false
         val uri = data?.data
         if (result != Activity.RESULT_OK || uri == null) return true
         if (code == RESTORE) {
@@ -67,8 +65,7 @@ object Backup {
                 .setNegativeButton("Cancel", null)
                 .show()
         } else {
-            work(activity, if (code == SAVE) "Backup saved. It contains your API keys, so keep it private."
-            else "Backup saved without API keys.") { write(activity, uri, code == SAVE) }
+            work(activity, "Backup saved without API keys. Enter them again on a new phone.") { write(activity, uri) }
         }
         return true
     }
@@ -88,10 +85,10 @@ object Backup {
     }
 
     /** The backup as text. */
-    fun export(context: Context, includeKeys: Boolean): String {
+    fun export(context: Context): String {
         val values = JSONObject()
         Brain.prefs(context).all.forEach { (key, value) ->
-            if (!includeKeys && key in secrets) return@forEach
+            if (!Routing.inBackup(key)) return@forEach
             val entry = JSONObject()
             when (value) {
                 is String -> entry.put("t", "s").put("v", value)
@@ -118,10 +115,10 @@ object Backup {
             .toString(1)
     }
 
-    fun write(context: Context, uri: Uri, includeKeys: Boolean) {
+    fun write(context: Context, uri: Uri) {
         val stream = context.contentResolver.openOutputStream(uri, "wt")
             ?: throw IllegalStateException("The file could not be opened")
-        stream.use { it.write(export(context, includeKeys).toByteArray()) }
+        stream.use { it.write(export(context).toByteArray()) }
     }
 
     fun restore(context: Context, uri: Uri) {
@@ -147,9 +144,10 @@ object Backup {
         val values = root.getJSONObject("prefs")
         val prefs = Brain.prefs(context)
         val edit = prefs.edit()
-        // Keys missing from the file (a backup saved without them) stay as they are
-        prefs.all.keys.filter { it !in secrets || values.has(it) }.forEach { edit.remove(it) }
+        // API keys on this phone stay as they are, even if an old backup file has some
+        prefs.all.keys.filter { Routing.inBackup(it) }.forEach { edit.remove(it) }
         values.keys().forEach { key ->
+            if (!Routing.inBackup(key)) return@forEach
             val entry = values.getJSONObject(key)
             when (entry.getString("t")) {
                 "s" -> edit.putString(key, entry.getString("v"))

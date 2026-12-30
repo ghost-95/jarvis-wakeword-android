@@ -29,7 +29,7 @@ class SetupActivity : Activity() {
     companion object {
         /** True until the user has finished setup once. */
         fun needed(context: Context) = !Brain.prefs(context).getBoolean("setup_done", false) &&
-            Brain.prefs(context).getString("gemini", "").isNullOrBlank()
+            Keys.ready(context).isEmpty()
 
         private const val INK = 0xFF0B1118.toInt()
         private const val CARD = 0xFF141D27.toInt()
@@ -115,10 +115,14 @@ class SetupActivity : Activity() {
         page.addView(label("Two short steps. You can change everything later in Settings.", 15f, SOFT))
 
         page.addView(heading("1  ·  AI keys"))
-        gemini = field("Gemini API key (required)", prefs.getString("gemini", ""))
-        tavily = field("Tavily API key (optional, for web search)", prefs.getString("tavily", ""))
+        gemini = field("Gemini API key", Keys.get(this, "gemini"))
+        tavily = field("Tavily API key (optional, for web search)", Keys.get(this, "tavily"))
         page.addView(gemini)
         page.addView(tavily)
+        page.addView(label("Use Groq or OpenRouter instead", 14f, GLOW).apply {
+            setPadding(0, dp(8), 0, 0)
+            setOnClickListener { startActivity(Intent(this@SetupActivity, KeysActivity::class.java)) }
+        })
         page.addView(link("Get a free Gemini key", "https://aistudio.google.com/apikey"))
         page.addView(link("Get a free Tavily key", "https://app.tavily.com"))
         page.addView(label("Keys stay on this phone and are only sent to Google and Tavily.", 13f, SOFT)
@@ -198,9 +202,11 @@ class SetupActivity : Activity() {
             Toast.makeText(this, "${missing.title} is needed. Tap Allow.", Toast.LENGTH_LONG).show()
             return
         }
+        if (!Keys.set(this, "gemini", key) || !Keys.set(this, "tavily", tavily.text.toString())) {
+            Toast.makeText(this, "A key could not be saved securely. Try again.", Toast.LENGTH_LONG).show()
+            return
+        }
         Brain.prefs(this).edit()
-            .putString("gemini", key)
-            .putString("tavily", tavily.text.toString().trim())
             .putBoolean("setup_done", true)
             .apply()
         Schedule.arm(this)

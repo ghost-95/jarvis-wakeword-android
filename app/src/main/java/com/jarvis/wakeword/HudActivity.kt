@@ -1348,7 +1348,7 @@ class HudActivity : Activity() {
                 prefs.edit().putString(key, box.text.toString().trim()).apply(); render()
             }.setNegativeButton("Cancel", null).show()
         }
-        fun saved(key: String) = if (prefs.getString(key, "").isNullOrBlank()) "missing" else "saved"
+        fun saved(key: String) = if (Keys.has(this, key)) "saved" else "missing"
         val routing = section("Model Routing Configuration")
         routing.line("Primary Reasoning Engine", strong, null) { model("Strong model", "smart_model", strong) }
         routing.line("Fallback Model", fast, null) { model("Fast model", "model", fast) }
