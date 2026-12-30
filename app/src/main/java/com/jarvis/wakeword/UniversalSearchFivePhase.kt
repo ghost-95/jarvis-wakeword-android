@@ -59,6 +59,8 @@ class UniversalSearchFivePhase(private val context: Context) {
     private fun todayIso(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
 
+    private val SITES = 10
+
     private fun cacheTtlFor(category: Category): Long = when (category) {
         // Live questions are never answered from memory
         Category.SPORTS, Category.NEWS, Category.COMMODITY -> 0L
@@ -130,6 +132,15 @@ class UniversalSearchFivePhase(private val context: Context) {
         val isFreshSensitive = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY ||
             wantsNow(rawQuery)
 
+        // The second search runs at the same time, so two searches take about as long as one
+        var second = JSONArray()
+        val other = Thread {
+            runCatching {
+                second = executeTavily(tavilyApiKey, refined, Category.RESEARCH, deep, false, wide = true)
+                    .optJSONArray("results") ?: JSONArray()
+            }
+        }.apply { start() }
+
         var response = executeTavily(
             tavilyApiKey = tavilyApiKey,
             query = refined,
@@ -139,12 +150,18 @@ class UniversalSearchFivePhase(private val context: Context) {
         )
         var items = response.optJSONArray("results") ?: JSONArray()
 
-        // Fresh topics are also searched without the date filter, for official and live pages
-        if (isFreshSensitive) runCatching {
-            val wide = executeTavily(tavilyApiKey, refined, Category.RESEARCH, deep, false, wide = true)
+        // Every question is also searched a second way, so one query does not decide which sites are seen
+        fun more(query: String) = runCatching {
+            val wide = executeTavily(tavilyApiKey, query, Category.RESEARCH, deep, false, wide = true)
                 .optJSONArray("results") ?: JSONArray()
             for (i in 0 until wide.length()) items.put(wide.get(i))
         }
+        other.join()
+        for (i in 0 until second.length()) items.put(second.get(i))
+        fun sites() = (0 until items.length()).mapNotNull { i ->
+            items.optJSONObject(i)?.optString("url")?.let { runCatching { Uri.parse(it).host?.removePrefix("www.") }.getOrNull() }
+        }.distinct().size
+        if (sites() < SITES) more("${clean(rawQuery)} official report")
 
         // Fallback to week window ONLY if strict 24h search returns empty
         if (items.length() == 0 && isFreshSensitive) {
@@ -178,9 +195,10 @@ class UniversalSearchFivePhase(private val context: Context) {
         }
 
         val sources = rawSources
-            .distinctBy { it.url.substringBefore('#').trimEnd('/') }
             .sortedByDescending { sourceScore(it, category, todayDate, todayStr) }
-            .take(if (deep || category == Category.SPORTS) 8 else 6)
+            // One page per website, so ten sources means ten different sites
+            .distinctBy { it.domain.lowercase(Locale.ROOT).ifBlank { it.url } }
+            .take(12)
 
         val nowText = SimpleDateFormat("yyyy-MM-dd HH:mm z", Locale.ENGLISH).format(Date())
         val evidence = buildString {
@@ -230,7 +248,7 @@ class UniversalSearchFivePhase(private val context: Context) {
             put("search_depth", "advanced")
             put("chunks_per_source", 3)
             put("topic", if (category == Category.NEWS || category == Category.SPORTS) "news" else "general")
-            put("max_results", if (deep || category == Category.SPORTS) 8 else 6)
+            put("max_results", 20)
             put("include_answer", !isFresh)
             put("include_raw_content", false)
             put("include_images", false)
