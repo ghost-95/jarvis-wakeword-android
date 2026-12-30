@@ -80,7 +80,7 @@ object CloudSpeech {
             var silence = 0
             var voiced = 0
             var noise = 250.0
-            while (!cancelled.get() && elapsed < 45_000) {
+            while (!cancelled.get() && elapsed < 180_000) {
                 val count = recorder.read(buffer, 0, buffer.size)
                 check(count >= 0) { "Microphone read failed." }
                 if (count == 0) continue
@@ -100,8 +100,8 @@ object CloudSpeech {
                     noise = noise * 0.9 + level * 0.1
                     silence += length
                 }
-                if (voiced >= 250 && silence >= 1200) break
-                if (voiced < 250 && elapsed >= 8000) break
+                if (voiced >= 250 && silence >= 2200) break
+                if (voiced < 250 && elapsed >= 10000) break
             }
             return if (voiced >= 250) out.toByteArray() else null
         } finally {
@@ -172,7 +172,7 @@ object CloudSpeech {
     private fun send(address: String, header: String, value: String, type: String, body: ByteArray): String {
         val connection = URL(address).openConnection() as HttpURLConnection
         connection.connectTimeout = 8000
-        connection.readTimeout = 25000
+        connection.readTimeout = 90000
         connection.doOutput = true
         connection.setRequestProperty(header, value)
         connection.setRequestProperty("Content-Type", type)

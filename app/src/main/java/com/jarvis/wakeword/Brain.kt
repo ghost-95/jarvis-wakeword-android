@@ -1177,14 +1177,19 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         val engine = fivePhaseSearch ?: UniversalSearchFivePhase(context.applicationContext).also {
             fivePhaseSearch = it
         }
+        val category = engine.detectCategory(query)
         val wantsCrossCheck = Regex(
             "\\b(verify|fact[- ]?check|cross[- ]?check|double[- ]?check)\\b",
             RegexOption.IGNORE_CASE
-        ).containsMatchIn(query)
+        ).containsMatchIn(query) || category in setOf(
+            UniversalSearchFivePhase.Category.SPORTS,
+            UniversalSearchFivePhase.Category.NEWS,
+            UniversalSearchFivePhase.Category.COMMODITY
+        )
         val result = engine.search(
             rawQuery = query,
             tavilyApiKey = key,
-            geminiVerifier = if (wantsCrossCheck) ({ prompt -> gemini(context, prompt) }) else null
+            geminiVerifier = if (wantsCrossCheck) ({ prompt -> gemini(context, prompt, quick = true) }) else null
         )
 
         val evidence = buildString {

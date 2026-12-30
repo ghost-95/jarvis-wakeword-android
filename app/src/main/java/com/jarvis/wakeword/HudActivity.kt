@@ -321,6 +321,11 @@ class HudActivity : Activity() {
         else registerReceiver(voice, filter)
         if (tab == "VISION") feed?.start()
         main.post(refresh)
+        if (!checking && report != null &&
+            Brain.prefs(this).getBoolean("auto_listen", true) &&
+            !Guardian.running &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) talk(WakeWordService.ACTION_STANDBY)
         // A fresh system check and greeting on opening, and again after ten minutes away
         if (!checking && (report == null || SystemClock.elapsedRealtime() - bootedAt > 600_000)) boot()
     }
@@ -1438,7 +1443,7 @@ class HudActivity : Activity() {
 
     /** Wait for "Hey JARVIS" once the greeting is over. */
     private fun standby() {
-        if (visible && Brain.prefs(this).getBoolean("auto_listen", true) &&
+        if (Brain.prefs(this).getBoolean("auto_listen", true) &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ) talk(WakeWordService.ACTION_STANDBY)
     }
@@ -1468,6 +1473,9 @@ class HudActivity : Activity() {
                 greeting = words
                 bootedAt = SystemClock.elapsedRealtime()
                 render()
+                if (Brain.prefs(this).getBoolean("auto_listen", true) &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                ) talk(WakeWordService.ACTION_STANDBY)
                 speak(words) { standby() }
                 askPermissions()
             }

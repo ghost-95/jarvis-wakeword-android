@@ -52,6 +52,7 @@ class WakeWordService : Service() {
 
     private var detector: JarvisWakeWord? = null
     private var detectorThreshold: Float? = null
+    private var detectorStartedAt = 0L
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var afterSpeech: (() -> Unit)? = null
@@ -84,14 +85,22 @@ class WakeWordService : Service() {
     /** Restarts the wake-word listener if the microphone dropped it. */
     private val watchdog = object : Runnable {
         override fun run() {
-            val current = detector
-            if (current != null && !talking && !destroyed) {
-                if (!current.healthy()) {
-                    note("Microphone listener had stopped. Restarted it.")
+            if (!talking && !destroyed) {
+                val current = detector
+                if (current == null) {
+                    note("Wake-word listener was missing. Restarting it.")
+                    listenForWakeWord()
+                } else if (!current.healthy() &&
+                    System.currentTimeMillis() - detectorStartedAt > 15_000L
+                ) {
+                    note("Microphone listener stopped. Restarting it.")
                     current.stop()
                     listenForWakeWord()
-                } else if (current.silenced()) note("Another app is using the microphone")
-                else if (noted.startsWith("Another app")) note("Microphone is back")
+                } else if (current.healthy() && current.silenced()) {
+                    note("Another app may be using the microphone")
+                } else if (current.healthy() && noted.startsWith("Another app")) {
+                    note("Microphone is receiving audio again")
+                }
             }
             unstick()
             main.postDelayed(this, 5000)
@@ -236,9 +245,7 @@ class WakeWordService : Service() {
                 ACTION_STOP -> stopVoiceSession()
                 ACTION_STANDBY -> {
                     turn++
-                    recognizer?.cancel()
-                    recognizer?.destroy()
-                    recognizer = null
+                    destroyRecognizer()
                     tts?.stop()
                     Providers.stop()
                     detector?.stop()
@@ -330,6 +337,7 @@ class WakeWordService : Service() {
 
         try {
             ensureDetector()
+            detectorStartedAt = System.currentTimeMillis()
             detector?.start {
                 main.post {
                     if (!destroyed) onWakeWord()
@@ -383,9 +391,7 @@ class WakeWordService : Service() {
         quietOthers(true)
         PlayerActivity.current?.pause()
         detector?.stop()
-        recognizer?.cancel()
-        recognizer?.destroy()
-        recognizer = null
+        destroyRecognizer()
 
         afterSpeech = null
         tts?.stop()
@@ -733,11 +739,11 @@ class WakeWordService : Service() {
 
             putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                1500L
+                2500L
             )
             putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                1200L
+                2000L
             )
 
             when (Brain.prefs(this@WakeWordService).getString("lang", "")) {
@@ -946,7 +952,6 @@ class WakeWordService : Service() {
         interruptible = true
 
         sendStatus(STATE_THINKING, "Thinking…")
-        listenForWakeWord()
 
         Thread {
             val answer = try {
@@ -965,7 +970,7 @@ class WakeWordService : Service() {
                     interruptible = false
                     detector?.stop()
                     // Do not treat music or camera noise as a follow-up question
-                    if (Brain.handsOff) waitForWakeWord() else listen()
+                    waitForWakeWord()
                 }
             }
         }.start()

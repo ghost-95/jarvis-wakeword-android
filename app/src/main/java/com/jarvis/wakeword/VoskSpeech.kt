@@ -25,8 +25,8 @@ import kotlin.math.sqrt
 object VoskSpeech {
     private const val TAG = "JARVIS-Vosk"
     private const val RATE = 16000
-    private const val MAX_SECONDS = 25
-    private const val SILENCE_MS = 700
+    private const val MAX_SECONDS = 180
+    private const val SILENCE_MS = 2000
     private const val RMS_THRESHOLD = 380.0
 
     private val main = Handler(Looper.getMainLooper())
@@ -356,7 +356,7 @@ object VoskSpeech {
 
                     if (speechDetected && silence >= SILENCE_MS) break
                     // Nobody spoke: do not hold the microphone for the full limit
-                    if (!speechDetected && elapsed >= 8000) break
+                    if (!speechDetected && elapsed >= 10000) break
                 }
 
                 if (cancelled.get()) return@Thread
