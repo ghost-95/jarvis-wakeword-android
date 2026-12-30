@@ -749,7 +749,6 @@ class HudActivity : Activity() {
             else -> "SETTINGS"
         }
         when (tab) {
-            "HOME" -> pills("LATENCY" to speed(), "MEMORY" to "${usedMemory().first}%", "HEARING" to hearing())
             "TALK", "FINANCE" -> pills("HEARING" to hearing(), "LATENCY" to speed())
             "SYSTEM" -> pills("VOICE" to if (Offline.active(this)) "PHONE" else "ONLINE")
             else -> pills()
@@ -823,85 +822,40 @@ class HudActivity : Activity() {
     }
 
     private fun home() {
-        orb(R.drawable.orb_home, 320)
+        orb(R.drawable.orb_home, 280)
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val part = when (hour) { in 5..11 -> "morning"; in 12..16 -> "afternoon"; else -> "evening" }
         val name = userName().replaceFirstChar { it.uppercase() }
         add(text("Good $part${if (name.isEmpty()) "" else ", $name"}.", 28f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }, 0)
-        val problems = report?.problems?.size
-        add(text("Ready when you are. " + when (problems) {
-            null -> "Checking systems…"
-            0 -> "System fully synchronized."
-            else -> "$problems item(s) need attention."
-        }, 15.5f, Ui.MUTED).apply { gravity = Gravity.CENTER }, 4)
-
-        val missions = Missions.all(this)
-        val decisions = Team.pending(this).size + missions.count { it.optString("status") in listOf(Missions.ASK, "WAITING_FOR_APPROVAL") }
-        val summary = panel()
-        summary.addView(text(if (decisions == 0) "No decisions waiting." else "$decisions decision(s) waiting for you.", 14.5f, Ui.TEXT, true))
-        summary.addView(buttons(button("Daily brief") { ask("brief me") }, button("Plan tomorrow") { fill("plan tomorrow: ") })
-            .apply { setPadding(0, u(9), 0, 0) })
-        add(summary, 18)
+        val problems = report?.problems?.size ?: 0
+        if (problems > 0) add(text("$problems item(s) need attention. Tap to see.", 13f, Ui.AMBER).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { open("SYSTEM") }
+        }, 4)
         waitingForYou()
 
-        val items = mutableListOf<Triple<String, String, Boolean>>()
+        val items = mutableListOf<kotlin.Pair<String, String>>()
         val reminders = runCatching { JSONArray(Brain.prefs(this).getString("reminders", "[]")) }.getOrDefault(JSONArray())
         val clock = java.text.SimpleDateFormat("h:mm a", Locale.US)
         for (i in 0 until reminders.length()) {
             val item = reminders.getJSONObject(i)
             val time = item.optLong("time")
-            if (sameDay(time)) items.add(Triple(item.optString("text"), clock.format(time), false))
+            if (sameDay(time) && time >= System.currentTimeMillis()) items.add(item.optString("text") to clock.format(time))
         }
-        missions.filter { sameDay(it.optLong("id")) && it.optString("status") != "CANCELLED" }.forEach {
-            items.add(Triple(it.optString("goal"), "Mission", it.optString("status") == "COMPLETED"))
+        if (items.isNotEmpty()) {
+            val today = panel("Next today")
+            items.take(3).forEach { (words, time) -> today.addView(text("$time   $words", 14f).apply { setPadding(0, u(4), 0, 0) }) }
+            today.setOnClickListener { ask("show reminders") }
+            add(today, 18)
         }
-        val today = panel("Today — ${items.count { it.third }} of ${items.size} done")
-        if (items.isEmpty()) today.addView(text("Nothing planned yet.", 13f, Ui.MUTED))
-        items.sortedByDescending { it.third }.take(3).forEach { (words, note, done) ->
-            today.addView(text("${if (done) "✓" else "◉"}  $words", 13.5f, if (done) Ui.MUTED else Ui.TEXT).apply {
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, u(5), 0, 0)
-            })
-            if (!done) today.addView(text("     — $note", 11.5f, Ui.MUTED))
-        }
-        today.setOnClickListener { ask("show reminders") }
 
-        val network = panel("Agents Network — 6 active")
-        val strip = LinearLayout(this)
-        listOf("FRIDAY" to R.drawable.orb_friday, "XAVIER" to R.drawable.orb_xavier, "ROCKET" to R.drawable.orb_rocket,
-            "VISION" to R.drawable.orb_vision, "STRANGE" to R.drawable.orb_strange, "KAREN" to R.drawable.orb_karen)
-            .forEach { (agent, art) ->
-                strip.addView(column(picture(art), text(agent, 10.5f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }).apply {
-                    getChildAt(0).layoutParams = LinearLayout.LayoutParams(u(50), u(50)).apply { gravity = Gravity.CENTER }
-                    setOnClickListener { agentSheet(agent) }
-                }, LinearLayout.LayoutParams(u(62), -2))
-            }
-        network.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) })
-        network.addView(button("Explore 6 Specialists →", "#B7A7FF", "#1D1C36") { open("AGENTS") },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(10) })
-        add(row(today, network))
-
-        val routine = panel("Automation & Daily Routine")
-        fun gauge(label: String, value: String, part: Float, tint: String) = LinearLayout(this).apply {
+        add(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(Ring(context, part, tint), LinearLayout.LayoutParams(u(42), u(42)))
-            addView(column(text(label, 12f, Ui.MUTED), text(value, 17f, Ui.TEXT, true)),
-                LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(9) })
-        }
-        val battery = Autopilot.battery(this)
-        val free = Autopilot.freeGb(this)
-        val memory = usedMemory().first
-        routine.addView(row(gauge("Battery", "$battery%", battery / 100f, "#5B9BF0"),
-            gauge("Free", "$free GB", free / 256f, Ui.GREEN), gauge("RAM", "$memory%", memory / 100f, "#F08A5B")))
-        routine.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape("#1A2839", "#35495F", 10)
-            setPadding(u(13), u(11), u(11), u(11))
+            background = shape(Ui.CARD, Ui.EDGE, 14)
+            setPadding(u(15), u(13), u(12), u(13))
             addView(capture, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(icon("mic", true, 24) { talk(WakeWordService.ACTION_TALK) })
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(14) })
-        add(routine)
+            addView(icon("mic", true, 26) { talk(WakeWordService.ACTION_TALK) })
+        }, 18)
     }
 
     // ---------- agents ----------
@@ -1270,175 +1224,93 @@ class HudActivity : Activity() {
     /** Full-screen match centre. Live games refresh automatically. */
     private fun scorecard(game: Feeds.Match) {
         val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(argb("#091725"), argb("#060D18"))
-            )
-            setPadding(u(15), u(12), u(15), u(12))
-        }
-
-        val header = LinearLayout(this).apply {
+        val content = column().apply { setPadding(u(16), u(4), u(16), u(20)) }
+        val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(text("MATCH CENTRE", 11f, "#6CDCF8", true),
-                LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text("✕", 22f, "#D4E5F1").apply {
-                gravity = Gravity.CENTER
-                setPadding(u(12), u(6), u(8), u(6))
+            setPadding(u(16), u(12), u(12), u(8))
+            addView(text(game.title, 18f, Ui.TEXT, true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(text("✕", 22f, Ui.MUTED).apply {
+                setPadding(u(14), u(4), u(8), u(4))
                 setOnClickListener { dialog.dismiss() }
             })
         }
-        root.addView(header)
+        var again: Runnable? = null
 
-        root.addView(text(game.title, 19f, "#E9F6FF", true).apply {
-            setPadding(u(2), u(15), u(2), u(8))
-        })
-
-        val status = text(
-            game.state.ifBlank { "MATCH DETAILS" }.uppercase(),
-            10.5f, if (game.state.startsWith("LIVE")) "#5CE5A5" else "#91AFC4", true
-        ).apply {
-            background = shape("#102A3C", "#28536D", 8)
-            setPadding(u(11), u(8), u(11), u(8))
-        }
-        root.addView(status)
-
-        val scoreHero = column(
-            text("CURRENT SCORE", 9.5f, "#82A6BC", true),
-            text(game.score.ifBlank { "Score not published yet" }, 17f, "#F0FAFF", true)
-        ).apply {
-            background = glowing("#10263A", "#287CA0", 14)
-            setPadding(u(16), u(15), u(16), u(15))
-        }
-        root.addView(scoreHero, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = u(12)
-            bottomMargin = u(12)
-        })
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, u(4), 0, u(16))
-        }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = false
-            addView(content)
-        }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        lateinit var loadScorecard: () -> Unit
-        val actions = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(text("REFRESH", 11f, "#83E4FF", true).apply {
-                gravity = Gravity.CENTER
-                background = shape("#102C40", "#32728E", 9)
-                setPadding(u(15), u(12), u(15), u(12))
-                setOnClickListener { loadScorecard() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(text("OPEN ESPN ↗", 11f, "#83E4FF", true).apply {
-                gravity = Gravity.CENTER
-                background = shape("#102C40", "#32728E", 9)
-                setPadding(u(15), u(12), u(15), u(12))
-                setOnClickListener {
-                    web(game.link.ifEmpty { "https://www.espn.in" })
+        fun cells(row: List<String>, size: Float, color: String, bold: Boolean) = LinearLayout(this).apply {
+            setPadding(0, u(6), 0, u(6))
+            row.forEachIndexed { i, value ->
+                val cell = text(value, size, color, bold)
+                if (i == 0) {
+                    // A dismissal sits under the batter's name in smaller grey text
+                    val styled = android.text.SpannableString(value)
+                    val cut = value.indexOf('\n')
+                    if (cut > 0) {
+                        styled.setSpan(android.text.style.RelativeSizeSpan(0.82f), cut, value.length, 0)
+                        styled.setSpan(android.text.style.ForegroundColorSpan(argb(Ui.MUTED)), cut, value.length, 0)
+                    }
+                    cell.text = styled
+                    addView(cell, LinearLayout.LayoutParams(0, -2, 1f))
+                } else {
+                    cell.gravity = Gravity.END
+                    addView(cell, LinearLayout.LayoutParams(if (row.size <= 2) -2 else u(if (row.size <= 3) 80 else 40), -2))
                 }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                marginStart = u(8)
-            })
-        }
-        root.addView(actions, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = u(10)
-        })
-
-        fun section(name: String, lines: List<String>) {
-            if (lines.isEmpty()) return
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = shape("#0D1E2D", "#25435A", 12)
-                setPadding(u(13), u(12), u(13), u(12))
             }
-            card.addView(text(name, 10.5f, "#63D9F5", true).apply {
-                setPadding(0, 0, 0, u(8))
-            })
-            lines.forEach { line ->
-                card.addView(text(line, 12f, "#D0E0EB").apply {
-                    typeface = Typeface.create(
-                        if (line.length > 26) "sans-serif" else "sans-serif-medium",
-                        Typeface.NORMAL
-                    )
-                    setPadding(0, u(5), 0, u(5))
-                    setTextIsSelectable(true)
-                })
-            }
-            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = u(9)
-            })
         }
 
-        var refreshTask: Runnable? = null
-
-        loadScorecard = {
+        fun draw(tables: List<Feeds.Table>) {
             content.removeAllViews()
-            section("MATCH DATA", listOf("Fetching the latest available scorecard…"))
+            content.addView(text(game.state, 12.5f, if (game.state.startsWith("LIVE")) Ui.GREEN else Ui.MUTED, true))
+            if (tables.isEmpty()) content.addView(text(game.score.ifBlank { "ESPN has no scorecard for this match yet." },
+                15f).apply { setPadding(0, u(12), 0, 0) })
+            tables.forEachIndexed { index, table ->
+                val box = panel()
+                box.addView(text(table.title.uppercase(), 11.5f, Ui.CYAN, true))
+                if (table.columns.isNotEmpty()) box.addView(cells(table.columns, 11.5f, Ui.MUTED, true))
+                table.rows.forEach { row ->
+                    box.addView(View(this).apply { setBackgroundColor(argb(Ui.EDGE)) }, LinearLayout.LayoutParams(-1, 1))
+                    // The first block is the score itself, so it is larger
+                    box.addView(cells(row, if (index == 0 && table.columns.isEmpty()) 18f else 13f, Ui.TEXT,
+                        index == 0 && table.columns.isEmpty()))
+                }
+                content.addView(box, LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(12) })
+            }
+        }
+
+        fun load() {
+            again?.let { main.removeCallbacks(it) }
             Thread {
                 val result = runCatching { Feeds.scorecard(game) }
                 main.post {
                     if (!dialog.isShowing || isDestroyed) return@post
-                    content.removeAllViews()
-                    val data = result.getOrElse {
-                        "The detailed scorecard is not available right now.\\n" +
-                            "${it.message.orEmpty()}\\n\\n${game.score}\\n${game.state}"
+                    result.onSuccess { draw(it) }
+                    result.onFailure {
+                        // A failed refresh keeps the last card on screen
+                        if (content.childCount <= 1) draw(emptyList())
                     }
-                    val lines = data.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    var heading = "MATCH SUMMARY"
-                    var group = mutableListOf<String>()
-                    fun flush() {
-                        section(heading, group.toList())
-                        group.clear()
-                    }
-                    lines.forEach { line ->
-                        val isHeading = line.length in 3..65 &&
-                            line == line.uppercase() &&
-                            !line.contains(":") &&
-                            !line.startsWith("HTTP")
-                        if (isHeading) {
-                            flush()
-                            heading = line
-                        } else {
-                            group.add(line)
-                            if (group.size >= 18) flush()
-                        }
-                    }
-                    flush()
-                    if (lines.isEmpty()) section("MATCH DATA", listOf("No scorecard data was returned."))
-                    scoreHero.getChildAt(1).let { (it as? TextView)?.text =
-                        game.score.ifBlank { "Detailed statistics loaded below" }
-                    }
-                    status.text = game.state.ifBlank { "MATCH DETAILS" }.uppercase()
-                    scroll.post { scroll.scrollTo(0, 0) }
-
-                    if (game.state.startsWith("LIVE")) {
-                        refreshTask = Runnable {
-                            if (dialog.isShowing) loadScorecard()
-                        }
-                        main.postDelayed(refreshTask!!, 20000)
-                    }
+                    if (game.state.startsWith("LIVE")) again = Runnable { if (dialog.isShowing) load() }
+                        .also { main.postDelayed(it, 20000) }
                 }
             }.start()
         }
 
-        dialog.setOnDismissListener {
-            refreshTask?.let { main.removeCallbacks(it) }
+        val root = column(top).apply {
+            setBackgroundColor(argb(Ui.BG))
+            addView(ScrollView(context).apply { addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(row(button("Refresh") { load() },
+                button("Open ESPN ↗") { web(game.link.ifEmpty { "https://www.espn.in" }) }).apply {
+                setPadding(u(16), u(8), u(16), u(12))
+            })
         }
+        content.addView(text("Loading scorecard…", 13f, Ui.MUTED))
+        dialog.setOnDismissListener { again?.let { main.removeCallbacks(it) } }
         dialog.setContentView(root)
         dialog.show()
         dialog.window?.apply {
             setLayout(-1, -1)
-            statusBarColor = argb("#091725")
-            navigationBarColor = argb("#060D18")
+            statusBarColor = argb(Ui.BG)
+            navigationBarColor = argb(Ui.BG)
         }
-        loadScorecard()
+        load()
     }
 
 

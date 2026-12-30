@@ -65,25 +65,34 @@ class UniversalSearchFivePhase(private val context: Context) {
         else -> 5 * 60 * 1000L          // 5 min for general, music, OTT IMDb
     }
 
+    /** Whole words only, so "odi" is not found inside "melodies". */
+    private fun said(text: String, word: String) =
+        Regex("(?<![a-z])" + Regex.escape(word.trim()) + "(?![a-z])").containsMatchIn(text)
+
+    private fun clean(raw: String) = raw.trim()
+        .replace(Regex("^(?:(?:hey |ok )?jarvis[, ]+)?(?:(?:can|could|will) you )?(?:please )?(?:(?:tell me|find out|i want to know) (?:about )?)?",
+            RegexOption.IGNORE_CASE), "")
+        .ifBlank { raw.trim() }
+
     fun detectCategory(raw: String): Category {
         val q = raw.lowercase(Locale.ROOT)
         return when {
             listOf("netflix", "prime video", "hotstar", "jiohotstar", "apple tv", "sonyliv", "zee5", "imdb", "web series", "best movie", "best show", "ott")
-                .any(q::contains) -> Category.OTT
+                .any { said(q, it) } -> Category.OTT
             listOf("match", "score", "live score", "playing right now", "who is winning", "batting", "bowling", "innings", "fixture", "standings", "cricket", "t20", "odi", "test match", "ipl", "football", "epl", "f1", "basketball", "nba", "tennis", "ufc", "sports", " vs ", " versus ")
-                .any(q::contains) -> Category.SPORTS
+                .any { said(q, it) } -> Category.SPORTS
             listOf("latest news", "breaking news", "news about", "headlines", "today's news")
-                .any(q::contains) -> Category.NEWS
+                .any { said(q, it) } -> Category.NEWS
             listOf("watch", "video", "youtube", "trailer", "tutorial video")
-                .any(q::contains) -> Category.VIDEO
+                .any { said(q, it) } -> Category.VIDEO
             listOf("play song", "play music", "listen to", "song", "music", "spotify", "trending songs")
-                .any(q::contains) -> Category.MUSIC
+                .any { said(q, it) } -> Category.MUSIC
             listOf("gold price", "silver price", "crude oil", "commodity", "market price", "nifty", "sensex")
-                .any(q::contains) -> Category.COMMODITY
+                .any { said(q, it) } -> Category.COMMODITY
             listOf("buy", "price of", "product", "best phone", "laptop", "shopping")
-                .any(q::contains) -> Category.PRODUCT
+                .any { said(q, it) } -> Category.PRODUCT
             listOf("website", "open site", "official site", "homepage")
-                .any(q::contains) -> Category.WEBSITE
+                .any { said(q, it) } -> Category.WEBSITE
             else -> Category.RESEARCH
         }
     }
@@ -104,7 +113,7 @@ class UniversalSearchFivePhase(private val context: Context) {
         val category = detectCategory(rawQuery)
         val todayStr = todayDisplay()
         val todayDate = todayIso()
-        val refined = buildQuery(rawQuery, category, todayStr)
+        val refined = buildQuery(clean(rawQuery), category, todayStr)
         val deep = wantsDeepScan(rawQuery)
         val cacheKey = "${category.name}:${deep}:${todayDate}:${refined.lowercase(Locale.ROOT)}"
 
@@ -129,6 +138,13 @@ class UniversalSearchFivePhase(private val context: Context) {
             freshnessDay = isFreshSensitive
         )
         var items = response.optJSONArray("results") ?: JSONArray()
+
+        // Fresh topics are also searched without the date filter, for official and live pages
+        if (isFreshSensitive) runCatching {
+            val wide = executeTavily(tavilyApiKey, refined, Category.RESEARCH, deep, false, wide = true)
+                .optJSONArray("results") ?: JSONArray()
+            for (i in 0 until wide.length()) items.put(wide.get(i))
+        }
 
         // Fallback to week window ONLY if strict 24h search returns empty
         if (items.length() == 0 && isFreshSensitive) {
@@ -203,14 +219,16 @@ class UniversalSearchFivePhase(private val context: Context) {
         query: String,
         category: Category,
         deep: Boolean,
-        freshnessDay: Boolean
+        freshnessDay: Boolean,
+        wide: Boolean = false
     ): JSONObject {
-        val isFresh = category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY ||
-            wantsNow(query)
+        val isFresh = !wide && category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY ||
+            !wide && wantsNow(query)
         val request = JSONObject().apply {
             put("api_key", tavilyApiKey)
             put("query", query)
-            put("search_depth", if (deep) "advanced" else "basic")
+            put("search_depth", "advanced")
+            put("chunks_per_source", 3)
             put("topic", if (category == Category.NEWS || category == Category.SPORTS) "news" else "general")
             put("max_results", if (deep || category == Category.SPORTS) 8 else 6)
             put("include_answer", !isFresh)
@@ -322,7 +340,7 @@ class UniversalSearchFivePhase(private val context: Context) {
         try {
             c.requestMethod = "POST"
             c.connectTimeout = 6000
-            c.readTimeout = 9000
+            c.readTimeout = 15000
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("Accept", "application/json")

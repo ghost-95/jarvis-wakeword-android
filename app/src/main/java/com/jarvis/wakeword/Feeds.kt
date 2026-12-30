@@ -93,60 +93,96 @@ object Feeds {
         return root.optJSONArray("events").objects().mapNotNull { match(sport, path, it) }.take(25)
     }
 
-    /** Live scores as plain lines, added to a search when you ask about a score. */
+    /** Matches that fit the question, straight from the scoreboard. Empty when none do. */
+    fun find(question: String): List<Match> {
+        val named = SportsAsk.sport(question)
+        val teams = SportsAsk.teams(question)
+        if (named == null && teams.isEmpty()) return emptyList()
+        val boards = java.util.concurrent.ConcurrentHashMap<String, List<Match>>()
+        (named?.let { listOf(it) } ?: SPORTS.keys.toList()).map { sport ->
+            Thread { boards[sport] = runCatching { matches(sport) }.getOrDefault(emptyList()) }.apply { start() }
+        }.forEach { it.join() }
+        val all = SPORTS.keys.flatMap { boards[it].orEmpty() }
+        if (teams.isEmpty()) return all.filter { it.state.startsWith("LIVE") }.ifEmpty { all }.take(6)
+        val best = all.maxOfOrNull { SportsAsk.hits(it.title, teams) } ?: 0
+        if (best == 0) return emptyList()
+        return all.filter { SportsAsk.hits(it.title, teams) == best }
+            .sortedByDescending { it.state.startsWith("LIVE") }.take(4)
+    }
+
+    /** The spoken and written answer to a score question, or null to search the web instead. */
+    fun answer(question: String): String? {
+        if (!SportsAsk.isScore(question)) return null
+        val found = find(question)
+        if (found.isEmpty()) return null
+        val time = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+        return found.joinToString("\n\n") {
+            "${it.title}\n${it.score.ifBlank { "No score yet" }}\n${it.state}"
+        } + "\n\nESPN scoreboard, $time. Open Sports for the full scorecard."
+    }
+
     fun scoresFor(question: String): String {
-        val q = question.lowercase()
-        if (!Regex("\\b(score|match|result|won|winner|playing)\\b").containsMatchIn(q)) return ""
-        fun has(word: String) = Regex("\\b$word\\b").containsMatchIn(q)
-        val sport = when {
-            has("cricket") || has("ipl") || has("t20") || has("odi") -> "Cricket"
-            has("nba") -> "NBA"
-            has("nfl") -> "NFL"
-            has("la liga") -> "La Liga"
-            has("champions league") -> "Champions League"
-            has("isl") -> "ISL"
-            has("premier league") || has("football") -> "Football"
-            else -> return ""
-        }
+        if (!SportsAsk.isScore(question)) return ""
         return runCatching {
-            matches(sport).take(12).joinToString("\n") {
+            find(question).joinToString("\n") {
                 "${it.league}: ${it.title} ${it.score.replace('\n', ' ')} (${it.state})"
             }
         }.getOrDefault("")
     }
 
+    /** One block of a scorecard. The first column is the wide one. */
+    data class Table(val title: String, val columns: List<String>, val rows: List<List<String>>)
+
+    private fun rate(runs: String, balls: String): String {
+        val r = runs.toDoubleOrNull() ?: return ""
+        val b = balls.toDoubleOrNull()?.takeIf { it > 0 } ?: return ""
+        return String.format(Locale.US, "%.0f", r * 100 / b)
+    }
+
+    /** Runs for each over, where 3.4 overs means three overs and four balls. */
+    private fun economy(runs: String, overs: String): String {
+        val r = runs.toDoubleOrNull() ?: return ""
+        val o = overs.toDoubleOrNull() ?: return ""
+        val balls = o.toInt() * 6 + Math.round((o - o.toInt()) * 10).toInt()
+        return if (balls == 0) "" else String.format(Locale.US, "%.1f", r * 6 / balls)
+    }
+
     /** Batting, bowling, goals and team numbers, whichever ESPN has for this match. */
-    fun scorecard(game: Match): String {
+    fun scorecard(game: Match): List<Table> {
         val root = get("https://site.api.espn.com/apis/site/v2/sports/${game.path}/summary?event=${game.id}")
-        val out = StringBuilder()
+        val tables = mutableListOf<Table>()
         val header = root.optJSONObject("header")?.optJSONArray("competitions")?.optJSONObject(0)
-        header?.optJSONArray("competitors").objects().forEach { team ->
-            val name = team.optJSONObject("team")?.optString("displayName").orEmpty()
+        val totals = header?.optJSONArray("competitors").objects().map { team ->
             val periods = team.optJSONArray("linescores").objects().mapNotNull { it.optString("displayValue").ifEmpty { null } }
-            out.appendLine("$name  ${team.optString("score")}" +
-                if (periods.isEmpty()) "" else "  (${periods.joinToString(" | ")})")
+            listOf(team.optJSONObject("team")?.optString("displayName").orEmpty() +
+                if (periods.isEmpty()) "" else "\n${periods.joinToString(" | ")}", team.optString("score"))
         }
-        if (out.isEmpty()) out.appendLine(game.score)
-        header?.optJSONObject("status")?.optJSONObject("type")?.optString("detail")
-            ?.takeIf { it.isNotBlank() }?.let { out.appendLine(it) }
-        val top = out.length
+        if (totals.isNotEmpty()) tables.add(Table(
+            header?.optJSONObject("status")?.optJSONObject("type")?.optString("detail").orEmpty().ifEmpty { "Score" },
+            emptyList(), totals))
 
         // Cricket: batting and bowling cards
         root.optJSONArray("matchcards").objects().forEach { card ->
             val players = card.optJSONArray("playerDetails").objects()
             if (players.isEmpty()) return@forEach
-            out.appendLine("\n${card.optString("headline").uppercase()}  ${card.optString("teamName")}")
-            players.forEach { p ->
-                val name = p.optString("playerName")
-                out.appendLine(when {
-                    p.has("runs") && p.has("ballsFaced") -> "$name  ${p.optString("runs")} (${p.optString("ballsFaced")})  " +
-                        "4s ${p.optString("fours", "0")} 6s ${p.optString("sixes", "0")}  ${p.optString("dismissal")}"
-                    p.has("overs") -> "$name  ${p.optString("overs")}-${p.optString("maidens")}-" +
-                        "${p.optString("conceded")}-${p.optString("wickets")}"
-                    else -> listOf(name, p.optString("score"), p.optString("overs")).filter { it.isNotBlank() }.joinToString("  ")
+            val title = listOf(card.optString("teamName"), card.optString("headline")).filter { it.isNotBlank() }.joinToString(" • ")
+            val first = players[0]
+            tables.add(when {
+                first.has("ballsFaced") -> Table(title, listOf("Batter", "R", "B", "4s", "6s", "SR"), players.map { p ->
+                    val how = p.optString("dismissal")
+                    listOf(p.optString("playerName") + if (how.isBlank()) "" else "\n$how", p.optString("runs"),
+                        p.optString("ballsFaced"), p.optString("fours", "0"), p.optString("sixes", "0"),
+                        rate(p.optString("runs"), p.optString("ballsFaced")))
+                } + listOfNotNull(card.optString("total").takeIf { it.isNotBlank() }?.let { listOf("Total", it, "", "", "", "") }))
+                first.has("overs") && first.has("wickets") -> Table(title, listOf("Bowler", "O", "M", "R", "W", "Econ"), players.map { p ->
+                    listOf(p.optString("playerName"), p.optString("overs"), p.optString("maidens"), p.optString("conceded"),
+                        p.optString("wickets"), economy(p.optString("conceded"), p.optString("overs")))
                 })
-            }
-            card.optString("total").takeIf { it.isNotBlank() }?.let { out.appendLine("Total $it") }
+                else -> Table(title, emptyList(), players.map { p ->
+                    listOf(p.optString("playerName"), listOf(p.optString("score"), p.optString("overs"))
+                        .filter { it.isNotBlank() }.joinToString("  "))
+                })
+            })
         }
 
         // Football: goals, cards and substitutions
@@ -154,46 +190,43 @@ object Feeds {
             val kind = it.optJSONObject("type")?.optString("text").orEmpty()
             it.optBoolean("scoringPlay") || "Card" in kind
         }
-        if (events.isNotEmpty()) {
-            out.appendLine("\nGOALS AND CARDS")
-            events.forEach {
-                out.appendLine("${it.optJSONObject("clock")?.optString("displayValue")}  " +
-                    it.optString("text").ifEmpty { it.optJSONObject("type")?.optString("text").orEmpty() })
-            }
-        }
-
-        // Basketball and American football: player lines
-        val box = root.optJSONObject("boxscore")
-        box?.optJSONArray("players").objects().forEach { team ->
-            val name = team.optJSONObject("team")?.optString("displayName").orEmpty()
-            team.optJSONArray("statistics").objects().forEach { group ->
-                val labels = group.optJSONArray("labels") ?: return@forEach
-                out.appendLine("\n${name.uppercase()} ${group.optString("name")}")
-                group.optJSONArray("athletes").objects().take(10).forEach { row ->
-                    val stats = row.optJSONArray("stats") ?: return@forEach
-                    val shown = (0 until minOf(stats.length(), labels.length()))
-                        .filter { labels.optString(it) in listOf("MIN", "PTS", "REB", "AST", "C/ATT", "CAR", "REC", "YDS", "TD") }
-                        .joinToString(" ") { "${labels.optString(it)} ${stats.optString(it)}" }
-                    out.appendLine("${row.optJSONObject("athlete")?.optString("shortName")}  $shown")
-                }
-            }
-        }
+        if (events.isNotEmpty()) tables.add(Table("Goals and cards", emptyList(), events.map {
+            val kind = it.optJSONObject("type")?.optString("text").orEmpty()
+            val mark = if (it.optBoolean("scoringPlay")) "⚽ " else if ("Red" in kind) "🟥 " else "🟨 "
+            listOf(mark + it.optString("shortText").ifEmpty { it.optString("text").ifEmpty { kind } },
+                it.optJSONObject("clock")?.optString("displayValue").orEmpty())
+        }))
 
         // Team numbers
+        val box = root.optJSONObject("boxscore")
         val teams = box?.optJSONArray("teams").objects()
         if (teams.size == 2) {
             val first = teams[0].optJSONArray("statistics").objects()
             val second = teams[1].optJSONArray("statistics").objects()
-            if (first.isNotEmpty()) {
-                out.appendLine("\nTEAM NUMBERS (${teams.joinToString(" / ") { it.optJSONObject("team")?.optString("abbreviation").orEmpty() }})")
-                first.take(12).forEach { stat ->
+            if (first.isNotEmpty()) tables.add(Table("Team numbers",
+                listOf("") + teams.map { it.optJSONObject("team")?.optString("abbreviation").orEmpty() },
+                first.take(12).map { stat ->
                     val other = second.firstOrNull { it.optString("name") == stat.optString("name") }
-                    out.appendLine("${stat.optString("label").ifEmpty { stat.optString("name") }}: " +
-                        "${stat.optString("displayValue")} / ${other?.optString("displayValue").orEmpty()}")
+                    listOf(stat.optString("label").ifEmpty { stat.optString("name") },
+                        stat.optString("displayValue"), other?.optString("displayValue").orEmpty())
+                }))
+        }
+
+        // Basketball and American football: player lines
+        box?.optJSONArray("players").objects().forEach { team ->
+            val name = team.optJSONObject("team")?.optString("displayName").orEmpty()
+            team.optJSONArray("statistics").objects().forEach { group ->
+                val labels = group.optJSONArray("labels") ?: return@forEach
+                val wanted = (0 until labels.length())
+                    .filter { labels.optString(it) in listOf("MIN", "PTS", "REB", "AST", "C/ATT", "CAR", "REC", "YDS", "TD") }.take(4)
+                val rows = group.optJSONArray("athletes").objects().take(10).mapNotNull { row ->
+                    val stats = row.optJSONArray("stats") ?: return@mapNotNull null
+                    listOf(row.optJSONObject("athlete")?.optString("shortName").orEmpty()) + wanted.map { stats.optString(it) }
                 }
+                if (wanted.isNotEmpty() && rows.isNotEmpty()) tables.add(Table(
+                    "$name ${group.optString("name")}".trim(), listOf("Player") + wanted.map { labels.optString(it) }, rows))
             }
         }
-        if (out.length == top) out.appendLine("\nESPN has not published a detailed card for this match yet.")
-        return out.toString().trim()
+        return tables
     }
 }
