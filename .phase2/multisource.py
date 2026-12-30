@@ -1,4 +1,4 @@
-"""Multi-source search fan-out with domain dedupe and fact cross-check."""
+"""Multi-source search fan-out with primary-source preference and fact cross-check."""
 import json
 import os
 from urllib.parse import urlparse
@@ -16,6 +16,9 @@ def pick_sources(topic, config):
     sports = config.get("sports", {})
     for key, sites in sports.items():
         if key in topic:
+            primary = config.get("primary", {}).get(key)
+            if primary and primary in sites:
+                sites = [primary] + [s for s in sites if s != primary]
             return sites
     return sports.get("general", [])
 
@@ -34,11 +37,7 @@ def dedupe_results(results):
 
 def cross_check(claims):
     """claims: list of dicts {text, sources:[domain,...]}. Flags single-source claims."""
-    flagged = []
-    for c in claims:
-        if len(set(c.get("sources", []))) < 2:
-            flagged.append(c)
-    return flagged
+    return [c for c in claims if len(set(c.get("sources", []))) < 2]
 
 
 def build_query_plan(topic, config):
@@ -52,6 +51,7 @@ def build_query_plan(topic, config):
 if __name__ == "__main__":
     cfg = load_config()
     plan = build_query_plan("cricket score", cfg)
-    print("Sources for this query:", len(plan))
+    print("Primary cricket source:", plan[0])
+    print("Total sources:", len(plan))
     for s in plan:
         print(" -", s)
