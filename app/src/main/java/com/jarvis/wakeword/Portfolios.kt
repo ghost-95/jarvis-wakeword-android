@@ -73,25 +73,45 @@ object Portfolios {
     /** Network work, so call from a background thread. */
     fun summary(context: Context): String {
         val saved = all(context)
+        val why = java.util.concurrent.ConcurrentHashMap<String, String>()
         // A fund from a statement has no scheme code yet; find it once and keep it
         val all = saved.map { h ->
             if (h.kind != Portfolio.Kind.FUND || h.code.isNotEmpty()) h
-            else runCatching { Portfolio.bestScheme(h.name, candidates(h.name)) }.getOrNull()
-                ?.let { h.copy(code = it.first) } ?: h
+            else runCatching { patiently { Portfolio.bestScheme(h.name, candidates(h.name)) } }
+                .onFailure { why[h.name] = "fund search failed, ${reason(it)}" }
+                .onSuccess { if (it == null) why[h.name] = "no single fund matches this name" }
+                .getOrNull()?.let { h.copy(code = it.first) } ?: h
         }
         if (all != saved) save(context, all)
         val prices = arrayOfNulls<Portfolio.Price>(all.size)
-        all.indices.chunked(6).forEach { group ->
-            group.map { i ->
-                Thread { prices[i] = runCatching { price(all[i]) }.getOrNull() }.apply { start() }
-            }.forEach { it.join() }
+        fun fetch(i: Int) {
+            prices[i] = runCatching { patiently { price(all[i]) } }
+                .onFailure { why[all[i].name] = "price request failed, ${reason(it)}" }.getOrNull()
         }
+        // The fund service fails when asked for many prices at once, so funds go one at a time
+        val (funds, others) = all.indices.partition { all[it].kind == Portfolio.Kind.FUND }
+        others.chunked(6).forEach { group ->
+            group.map { i -> Thread { fetch(i) }.apply { start() } }.forEach { it.join() }
+        }
+        funds.forEach { fetch(it) }
         val text = Portfolio.summary(all, prices.toList())
         if (all.isEmpty()) return text
         val sources = "Prices: Yahoo Finance for stocks (unofficial, can be late), AMFI data through mfapi.in " +
             "for funds, CoinGecko for crypto. Information only, not advice."
-        return "$text\n$sources"
+        val problems = why.entries.joinToString("") { "\n${it.key.take(30)}: ${it.value}" }
+        return "$text$problems\n$sources"
     }
+
+    /** Tries three times, waiting a little longer each time. */
+    private fun <T> patiently(work: () -> T): T {
+        repeat(2) { attempt ->
+            runCatching(work).onSuccess { return it }
+            Thread.sleep(700L * (attempt + 1))
+        }
+        return work()
+    }
+
+    private fun reason(error: Throwable) = (error.message ?: error.javaClass.simpleName).take(60)
 
     private fun get(address: String): String {
         val connection = URL(address).openConnection() as HttpURLConnection
