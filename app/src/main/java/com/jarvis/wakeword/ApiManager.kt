@@ -103,6 +103,7 @@ object ApiManager {
         selected: String,
         quick: Boolean,
         turns: List<Pair<String, String>>,
+        extra: String = "",
         geminiFallback: () -> String
     ): String {
         val ready = Keys.ready(context)
@@ -126,12 +127,12 @@ object ApiManager {
                     "gemini" -> geminiFallback()
                     "groq" -> Providers.groqChat(
                         context,
-                        "You are JARVIS. Be accurate, helpful and concise.",
+                        "You are JARVIS. Be accurate, helpful and concise." + extra,
                         turns
                     )
                     "openrouter" -> Providers.chat(
                         context,
-                        "You are JARVIS. Be accurate, helpful and concise.",
+                        "You are JARVIS. Be accurate, helpful and concise." + extra,
                         turns
                     )
                     else -> continue

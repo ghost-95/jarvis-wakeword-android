@@ -333,6 +333,10 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 "^(?:please )?(?:suggest (?:some )?upgrades|check for upgrades)",
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(message)
+            // Holdings are handled before other commands, so nothing else acts on the same words
+            val lesson = if (file == null) Teaching.handle(context, message) else null
+            val portfolio = lesson ?: if (file == null) Portfolios.handle(context, message)
+                else Portfolios.import(context, message, file)
             var scoreLinks = ""
             val liveScore = if (file == null && specialist == null && SportsAsk.isScore(message)) {
                 // Checked against many websites; the ESPN board alone is only the fallback
@@ -352,7 +356,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             } else null
             // A yes or no answers the action the AI is waiting to do
             val approved = AgentTools.approval(if (file == null) message else "").takeIf { file == null }
-            val planned = approved == null && file == null && specialist == null &&
+            val planned = portfolio == null && approved == null && file == null && specialist == null &&
                 AgentTools.needsPlanning(message) && AgentTools.ready(context)
             fun agent(): String {
                 val (reply, links) = AgentTools.run(
@@ -368,19 +372,23 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 return reply
             }
             // Checked first so "find my location" is not sent to web search
-            val growth = if (liveScore == null && file == null && approved == null && !planned) {
+            val growth = if (portfolio == null && liveScore == null && file == null && approved == null && !planned) {
                 SkillFactory.handle(context, message) ?: AppBuilder.handle(context, message) ?: Scouts.handle(context, message) ?: Team.handle(context, message) ?: Skills.handle(context, message) ?: Shop.handle(context, message) ?: Environment.handle(context, message) ?: Tools.handle(context, message) ?: Daily.handle(context, message)
                     ?: More.handle(context, message)
                     ?: Growth.handle(context, message)
             } else null
-            val custom = if (liveScore == null && file == null && approved == null && !planned) Daily.custom(context, message) else null
+            val custom = if (portfolio == null && liveScore == null && file == null && approved == null && !planned) Daily.custom(context, message) else null
             val mail = Regex("^(?:please )?(?:write |draft |send )?(?:an )?e?mail to (\\S+@\\S+?) (?:about|saying) (.+)", RegexOption.IGNORE_CASE)
                 .find(message.trim())
             val trip = Regex("^(?:please )?plan (?:a |my )?trip to (.+)", RegexOption.IGNORE_CASE)
                 .find(message.trim())
-            val routine = if (file == null && approved == null && !planned) More.steps(context, message) else null
+            val routine = if (portfolio == null && file == null && approved == null && !planned) More.steps(context, message) else null
             when {
                 approved != null -> approved
+                portfolio != null -> {
+                    use(if (lesson != null) "CORE" else "SCOUT")
+                    portfolio
+                }
                 planned -> agent()
                 file == null && Regex("^(?:(?:turn on|switch on|switch to|enable) )?(?:the )?online(?: mode)?(?: on)?$|^go online$")
                     .matches(spoken) -> {
@@ -464,7 +472,8 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     Skills.add(context, file.name, text)
                 }
                 file != null && plain == "restore backup" ->
-                    More.restore(context, file.text.orEmpty()).by("FILES")
+                    More.restore(context, file.localPath?.let { File(it) }?.takeIf { it.isFile && it.length() < 20_000_000 }
+                        ?.readText() ?: file.text.orEmpty()).by("FILES")
                 Regex("\\bcontent (plan|calendar)\\b").containsMatchIn(plain) -> {
                     use("CREATOR")
                     gemini(context, "$message\nGive a 7 day plan: one post idea and caption hook per day.")
@@ -1059,7 +1068,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             "english" -> "\nReply in English."
             else -> ""
         }
-        val system = "$PERSONA$web$language\nCurrent date and time: $now\n$recalled"
+        val system = "$PERSONA$web$language${Teaching.brief(context, agent)}\nCurrent date and time: $now\n$recalled"
 
         val contents = JSONArray()
         // All agents share one conversation, so switching agent does not lose it
@@ -1145,6 +1154,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             selected = selected,
             quick = quick,
             turns = turns + ("user" to question),
+            extra = Teaching.brief(context, agent),
             geminiFallback = { geminiReply() }
         )
         if (attached.isEmpty()) return route(prompt)
