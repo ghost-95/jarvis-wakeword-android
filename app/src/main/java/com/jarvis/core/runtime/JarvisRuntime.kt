@@ -139,8 +139,8 @@ class SafeCache<K, V> {
 fun Flow<String>.chunkForStreamingTts(firstClauseMaxChars: Int = 45): Flow<String> = flow {
     val buffer = StringBuilder()
     var emittedFirst = false
-    val sentenceEnd = Regex("[.!?\n]+\s*")
-    val clauseEnd = Regex("[,;:]\s+")
+    val sentenceEnd = Regex("[.!?\\n]+\\s*")
+    val clauseEnd = Regex("""[,;:]\s+""")
     collect { chunk ->
         buffer.append(chunk)
         while (true) {
