@@ -75,6 +75,10 @@ class KeysActivity : Activity() {
             "app.tavily.com → API key. Used for web research.",
             "keys", "tavily" to "Tavily API key")
 
+        section("Web search: Brave Search (optional)",
+            "brave.com/search/api → API key. Runs in parallel with Tavily when both keys are saved. Encrypted on this phone.",
+            "keys", "brave" to "Brave Search API key")
+
         section("Voice: Fish Audio",
             "fish.audio → API Keys. Recommended model: s3-pro. Speech uses API credit. Android TTS remains the automatic fallback.",
             "voice",

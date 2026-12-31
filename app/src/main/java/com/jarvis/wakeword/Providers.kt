@@ -463,7 +463,9 @@ object Providers {
             "keys" -> "Gemini: " +
                 (if (Keys.has(context, "gemini")) "saved" else "missing") +
                 "\\nTavily: " +
-                (if (Keys.has(context, "tavily")) "saved" else "missing")
+                (if (Keys.has(context, "tavily")) "saved" else "missing") +
+                "\\nBrave Search: " +
+                (if (Keys.has(context, "brave")) "saved" else "missing")
             "whisper" -> if (Vault.get(context, "openai").isNotBlank()) {
                 "KEY SAVED: Whisper will be tested during your next voice session."
             } else {
