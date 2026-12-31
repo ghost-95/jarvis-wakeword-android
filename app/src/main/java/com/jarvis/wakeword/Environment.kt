@@ -59,7 +59,7 @@ object Environment {
             val lat = "%.5f".format(java.util.Locale.US, location.latitude)
             val lon = "%.5f".format(java.util.Locale.US, location.longitude)
             val output = StringBuilder()
-            output.append("Your phone's recent location: $lat, $lon.\\n")
+            output.append("Your phone's recent location: $lat, $lon.\n")
 
             if (weather) {
                 val data = get(
@@ -71,13 +71,13 @@ object Environment {
                 )
                 val current = data.getJSONObject("current")
                 val daily = data.optJSONObject("daily")
-                output.append("WEATHER (live API response)\\n")
+                output.append("WEATHER (live API response)\n")
                 output.append("Temperature: ${current.optString("temperature_2m")}°C. ")
-                output.append("Feels like: ${current.optString("apparent_temperature")}°C.\\n")
-                output.append("Conditions: ${condition(current.optInt("weather_code", -1))}.\\n")
+                output.append("Feels like: ${current.optString("apparent_temperature")}°C.\n")
+                output.append("Conditions: ${condition(current.optInt("weather_code", -1))}.\n")
                 output.append("Humidity: ${current.optString("relative_humidity_2m")}%. ")
                 output.append("Wind: ${current.optString("wind_speed_10m")} km/h. ")
-                output.append("Precipitation: ${current.optString("precipitation")} mm.\\n")
+                output.append("Precipitation: ${current.optString("precipitation")} mm.\n")
                 if (daily != null) {
                     output.append(
                         "Today's range: ${daily.optJSONArray("temperature_2m_min")?.optString(0)}–" +
@@ -85,10 +85,10 @@ object Environment {
                     )
                     output.append(
                         "Maximum rain probability: " +
-                            "${daily.optJSONArray("precipitation_probability_max")?.optString(0)}%.\\n"
+                            "${daily.optJSONArray("precipitation_probability_max")?.optString(0)}%.\n"
                     )
                 }
-                output.append("Weather observation time: ${current.optString("time")}.\\n")
+                output.append("Weather observation time: ${current.optString("time")}.\n")
             }
 
             if (air) {
@@ -98,16 +98,16 @@ object Environment {
                 )
                 val current = data.getJSONObject("current")
                 val aqi = current.optInt("us_aqi", -1)
-                output.append("AIR QUALITY (live API response)\\n")
+                output.append("AIR QUALITY (live API response)\n")
                 output.append("US AQI: ${if (aqi >= 0) aqi else "not available"}")
                 if (aqi >= 0) output.append(" (${aqiLabel(aqi)})")
-                output.append(".\\n")
+                output.append(".\n")
                 output.append("European AQI: ${current.optString("european_aqi")}. ")
                 output.append("PM2.5: ${current.optString("pm2_5")} µg/m³. ")
-                output.append("PM10: ${current.optString("pm10")} µg/m³.\\n")
+                output.append("PM10: ${current.optString("pm10")} µg/m³.\n")
                 output.append("NO₂: ${current.optString("nitrogen_dioxide")} µg/m³. ")
-                output.append("Ozone: ${current.optString("ozone")} µg/m³.\\n")
-                output.append("AQI observation time: ${current.optString("time")}.\\n")
+                output.append("Ozone: ${current.optString("ozone")} µg/m³.\n")
+                output.append("AQI observation time: ${current.optString("time")}.\n")
             }
 
             output.append("Location is based on the phone's last available location fix; verify it if you have moved recently.")

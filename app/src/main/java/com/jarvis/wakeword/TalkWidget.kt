@@ -13,7 +13,7 @@ class TalkWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val talk = PendingIntent.getActivity(
             context, 9,
-            Intent(context, HudActivity::class.java).putExtra("action", "@talk")
+            Guard.mark(context, Intent(context, HudActivity::class.java)).putExtra("action", "@talk")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )

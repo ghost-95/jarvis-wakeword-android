@@ -42,11 +42,13 @@ object JarvisStorageGuardian {
 
             // Keep the review file bounded without touching permanent memories.
             if (file.length() > 256L * 1024L) {
-                val tail = file.readLines().takeLast(100)
+                // Also repairs records an earlier version joined with a typed "\\n"
+                val tail = file.readText().replace("}\\n{", "}\n{")
+                    .lineSequence().filter { it.isNotBlank() }.toList().takeLast(100)
                 val temp = File(file.parentFile, "review.part")
-                temp.writeText(tail.joinToString("\\n", postfix = "\\n"))
+                temp.writeText(tail.joinToString("\n", postfix = "\n"))
                 if (!temp.renameTo(file)) {
-                    file.writeText(tail.joinToString("\\n", postfix = "\\n"))
+                    file.writeText(tail.joinToString("\n", postfix = "\n"))
                     temp.delete()
                 }
             }

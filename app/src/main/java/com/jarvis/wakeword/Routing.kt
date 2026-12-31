@@ -73,5 +73,5 @@ object Routing {
     }
 
     /** API keys never go into a backup and are never taken from one. */
-    fun inBackup(name: String) = name != "gemini" && name != "tavily"
+    fun inBackup(name: String) = name != "gemini" && name != "tavily" && name != "internal_token"
 }

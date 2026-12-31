@@ -196,8 +196,20 @@ class HudActivity : Activity() {
         }
     }
 
+    /** Home screen buttons made by an older version need the new secret. */
+    private fun refreshWidgets() = runCatching {
+        val manager = android.appwidget.AppWidgetManager.getInstance(this)
+        val ids = manager.getAppWidgetIds(android.content.ComponentName(this, TalkWidget::class.java))
+        if (ids.isNotEmpty()) TalkWidget().onUpdate(this, manager, ids)
+    }
+
     /** A request that arrived with the intent which opened the screen. */
     private fun receive(source: Intent) {
+        // Another app may share files here, but may not give commands
+        if (!Guard.trusted(this, source)) {
+            source.removeExtra("screen")
+            source.removeExtra("action")
+        }
         source.getStringExtra("screen")?.let { source.removeExtra("screen"); open(it) }
         if (source.action == Intent.ACTION_SEND) {
             @Suppress("DEPRECATION")
@@ -304,7 +316,7 @@ class HudActivity : Activity() {
         }
     }
 
-    private fun signature() = "$tab $busy ${Missions.all(this)} ${Brain.log.size} ${Team.pending(this)} " +
+    private fun signature() = "$tab $busy ${Missions.stamp(this)} ${Brain.log.size} ${Team.pending(this)} " +
         "${Autopilot.on(this)} ${Brain.prefs(this).getString("reminders", "")}"
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -698,6 +710,7 @@ class HudActivity : Activity() {
         photo = state?.getString("photo")?.let { android.net.Uri.parse(it) }
         render()
         Dialogs.crash(this)
+        refreshWidgets()
         if (state == null) receive(intent)
     }
 
@@ -1418,6 +1431,11 @@ class HudActivity : Activity() {
             render()
         }
         look.line("Agent voices", "choose", null) { agentVoices() }
+        val quick = prefs.getBoolean("fast_search", false)
+        look.line("Fast search (not news or scores)", if (quick) "on" else "off", quick) {
+            prefs.edit().putBoolean("fast_search", !quick).apply()
+            render()
+        }
         add(look)
 
         val agents = section("Autonomous Agent Permissions & Risk Gate")
@@ -1479,7 +1497,8 @@ class HudActivity : Activity() {
         chips((if (online) "Online hearing: on" else "Online hearing: off") to {
             Brain.prefs(this).edit().putBoolean("cloud_hearing", !online).apply(); render()
         })
-        chips("Background check" to { command("background check") }, "Voice log" to { command("voice log") },
+        chips("Self test" to { command("self test") },
+            "Background check" to { command("background check") }, "Voice log" to { command("voice log") },
             "Clear chat" to { command("clear chat") })
     }
 

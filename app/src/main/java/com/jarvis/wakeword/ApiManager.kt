@@ -90,7 +90,7 @@ object ApiManager {
     }
 
     fun summary(context: Context): String =
-        ApiCategory.entries.joinToString("\\n") { category ->
+        ApiCategory.entries.joinToString("\n") { category ->
             "${category.label}: ${categorySummary(context, category)}"
         }
 
@@ -117,7 +117,7 @@ object ApiManager {
             ).containsMatchIn(prompt)
         )
         Routing.problem(selected, ready)?.let { return it }
-        val available = Routing.order(selected, quick, complexTask, ready)
+        val available = Health.order(Routing.order(selected, quick, complexTask, ready))
 
         val failures = mutableListOf<String>()
 
@@ -138,9 +138,13 @@ object ApiManager {
                     else -> continue
                 }
 
-                if (answer.isNotBlank()) return answer
+                if (answer.isNotBlank()) {
+                    Health.worked(provider)
+                    return answer
+                }
                 failures += "$provider returned an empty response."
             } catch (e: Exception) {
+                Health.failed(provider, e.message ?: e.javaClass.simpleName)
                 failures += "$provider: ${e.message?.take(100) ?: "request failed"}"
             }
         }

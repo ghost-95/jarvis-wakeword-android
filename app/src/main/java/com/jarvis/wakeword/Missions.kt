@@ -32,6 +32,9 @@ object Missions {
 
     private fun file(context: Context) = File(context.filesDir, "missions.json")
 
+    /** Changes whenever the missions file changes, without reading it. */
+    fun stamp(context: Context): String = file(context).let { "${it.lastModified()}:${it.length()}" }
+
     @Synchronized
     fun all(context: Context): List<JSONObject> = runCatching {
         val array = JSONArray(file(context).readText())

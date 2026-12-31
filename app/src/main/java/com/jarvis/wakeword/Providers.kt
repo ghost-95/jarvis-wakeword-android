@@ -332,7 +332,7 @@ object Providers {
             .joinToString { it.productName.toString() }
         val facts = "Media volume: $volume of $top" +
             (if (volume == 0) "  <- TURN IT UP" else "") +
-            "\\nSound goes to: " +
+            "\nSound goes to: " +
             (if (wireless.isEmpty()) "phone or wire" else "Bluetooth ($wireless)")
         report("$facts\n\nPlaying a test line…")
         fun end(result: String) = report("$facts\n\n$result" +
@@ -462,7 +462,7 @@ object Providers {
         when (which) {
             "keys" -> "Gemini: " +
                 (if (Keys.has(context, "gemini")) "saved" else "missing") +
-                "\\nTavily: " +
+                "\nTavily: " +
                 (if (Keys.has(context, "tavily")) "saved" else "missing")
             "whisper" -> if (Vault.get(context, "openai").isNotBlank()) {
                 "KEY SAVED: Whisper will be tested during your next voice session."

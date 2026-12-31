@@ -46,24 +46,11 @@ class Memory private constructor(context: Context) :
         return result
     }
 
-    private fun words(text: String): Set<String> =
-        text.lowercase()
-            .split(Regex("[^\\p{L}\\p{M}\\p{N}]+"))
-            .filter { it.length >= 3 && it !in IGNORED }
-            .toSet()
+    private fun words(text: String): Set<String> = Recall.words(text, IGNORED)
 
-    /** Memories that share words with the message, then the newest ones. */
-    fun relevant(message: String, limit: Int = 20): List<String> {
-        val wanted = words(message)
-        val everything = all()
-        val matches = everything
-            .map { it to words(it.second).count { word -> word in wanted } }
-            .filter { it.second > 0 }
-            .sortedByDescending { it.second }
-            .take(limit / 2)
-            .map { it.first }
-        return (matches + everything).distinct().take(limit).map { it.second }
-    }
+    /** The memories that fit the message best, then the newest ones. */
+    fun relevant(message: String, limit: Int = 20): List<String> =
+        Recall.pick(message, all().map { it.second }, IGNORED, limit)
 
     /** Memories containing every important word of the query. */
     fun find(query: String): List<Pair<Long, String>> {

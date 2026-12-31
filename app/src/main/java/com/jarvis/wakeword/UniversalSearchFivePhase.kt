@@ -105,10 +105,15 @@ class UniversalSearchFivePhase(private val context: Context) {
             .any(q::contains)
     }
 
+    /** Fast search is only for questions that are not about news, scores, prices or "right now". */
+    fun quickAllowed(rawQuery: String): Boolean = !wantsDeepScan(rawQuery) && !wantsNow(rawQuery) &&
+        detectCategory(rawQuery) !in setOf(Category.SPORTS, Category.NEWS, Category.COMMODITY)
+
     fun search(
         rawQuery: String,
         tavilyApiKey: String,
-        geminiVerifier: ((String) -> String)? = null
+        geminiVerifier: ((String) -> String)? = null,
+        fast: Boolean = false
     ): SearchResult {
         require(tavilyApiKey.isNotBlank()) { "Tavily API key is missing. Add it in JARVIS Settings." }
         val startMs = System.currentTimeMillis()
@@ -117,7 +122,7 @@ class UniversalSearchFivePhase(private val context: Context) {
         val todayDate = todayIso()
         val refined = buildQuery(clean(rawQuery), category, todayStr)
         val deep = wantsDeepScan(rawQuery)
-        val cacheKey = "${category.name}:${deep}:${todayDate}:${refined.lowercase(Locale.ROOT)}"
+        val cacheKey = "${category.name}:${fast}:${deep}:${todayDate}:${refined.lowercase(Locale.ROOT)}"
 
         synchronized(cacheLock) {
             val hit = cache[cacheKey]
@@ -135,7 +140,7 @@ class UniversalSearchFivePhase(private val context: Context) {
         // The second search runs at the same time, so two searches take about as long as one
         var second = JSONArray()
         val other = Thread {
-            runCatching {
+            if (!fast) runCatching {
                 second = executeTavily(tavilyApiKey, refined, Category.RESEARCH, deep, false, wide = true)
                     .optJSONArray("results") ?: JSONArray()
             }
@@ -146,7 +151,8 @@ class UniversalSearchFivePhase(private val context: Context) {
             query = refined,
             category = category,
             deep = deep,
-            freshnessDay = isFreshSensitive
+            freshnessDay = isFreshSensitive,
+            basic = fast
         )
         var items = response.optJSONArray("results") ?: JSONArray()
 
@@ -161,7 +167,7 @@ class UniversalSearchFivePhase(private val context: Context) {
         fun sites() = (0 until items.length()).mapNotNull { i ->
             items.optJSONObject(i)?.optString("url")?.let { runCatching { Uri.parse(it).host?.removePrefix("www.") }.getOrNull() }
         }.distinct().size
-        if (sites() < SITES) more("${clean(rawQuery)} official report")
+        if (!fast && sites() < SITES) more("${clean(rawQuery)} official report")
 
         // Fallback to week window ONLY if strict 24h search returns empty
         if (items.length() == 0 && isFreshSensitive) {
@@ -238,7 +244,8 @@ class UniversalSearchFivePhase(private val context: Context) {
         category: Category,
         deep: Boolean,
         freshnessDay: Boolean,
-        wide: Boolean = false
+        wide: Boolean = false,
+        basic: Boolean = false
     ): JSONObject {
         val isFresh = !wide && (
             category == Category.SPORTS || category == Category.NEWS ||
@@ -247,7 +254,7 @@ class UniversalSearchFivePhase(private val context: Context) {
         val request = JSONObject().apply {
             put("api_key", tavilyApiKey)
             put("query", query)
-            put("search_depth", "advanced")
+            put("search_depth", if (basic) "basic" else "advanced")
             put("chunks_per_source", 3)
             put("topic", if (category == Category.NEWS || category == Category.SPORTS) "news" else "general")
             put("max_results", 20)
