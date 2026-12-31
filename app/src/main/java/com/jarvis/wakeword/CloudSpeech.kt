@@ -29,7 +29,7 @@ object CloudSpeech {
 
     fun ready(context: Context): Boolean {
         val prefs = Brain.prefs(context)
-        if (!prefs.getBoolean("cloud_hearing", true) || Offline.active(context)) return false
+        if (!prefs.getBoolean("cloud_hearing", true) || Offline.active(context) || Offline.hybrid(context)) return false
         val net = context.getSystemService(ConnectivityManager::class.java)
         val online = net.getNetworkCapabilities(net.activeNetwork)
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true

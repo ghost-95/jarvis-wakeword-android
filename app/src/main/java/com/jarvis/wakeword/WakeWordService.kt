@@ -754,7 +754,8 @@ class WakeWordService : Service() {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
 
             // Android may use an offline recognizer when available.
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOnDevice)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOnDevice ||
+                Offline.active(this@WakeWordService) || Offline.hybrid(this@WakeWordService))
 
             putExtra(
                 RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,

@@ -22,11 +22,21 @@ object Offline {
 
     /** True when answers should come from the phone. */
     fun active(context: Context): Boolean {
-        if (!ready(context)) return false
+        // Chosen offline mode stays offline, with or without a model
         if (Brain.prefs(context).getBoolean("offline", false)) return true
+        if (!ready(context)) return false
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val network = manager.getNetworkCapabilities(manager.activeNetwork)
         return network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true
+    }
+
+    /** Hybrid keeps hearing and voice on the phone and uses the internet only to think. */
+    fun hybrid(context: Context) = Brain.prefs(context).getBoolean("hybrid", false)
+
+    fun mode(context: Context) = when {
+        active(context) -> "Offline: nothing is sent to the internet by hearing, voice or AI replies."
+        hybrid(context) -> "Hybrid: hearing and voice stay on the phone, thinking and search use the internet."
+        else -> "Online: everything that is set up can use the internet."
     }
 
     fun status(context: Context): String {
@@ -91,6 +101,8 @@ object Offline {
 
     @Synchronized
     fun ask(context: Context, system: String, prompt: String): String {
+        if (!ready(context)) return "The offline model failed: none is installed. " +
+            "Say: import offline model, or online mode on."
         return try {
             load(context).createConversation(
                 ConversationConfig(systemInstruction = Contents.of(system))

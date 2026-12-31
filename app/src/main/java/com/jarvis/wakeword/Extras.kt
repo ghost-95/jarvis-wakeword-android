@@ -139,7 +139,15 @@ object Extras {
         return true
     }
 
-    fun pdf(context: Context, content: String? = null): String {
+    /** True when the file is in Downloads and is not empty. */
+    fun saved(context: Context, name: String): Boolean = runCatching {
+        context.contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Downloads.SIZE),
+            "${MediaStore.Downloads.DISPLAY_NAME} = ?", arrayOf(name), null
+        )?.use { it.moveToFirst() && it.getLong(0) > 0 } == true
+    }.getOrDefault(false)
+
+    fun pdf(context: Context, content: String? = null, fileName: String? = null): String {
         val last = content ?: Brain.log.lastOrNull { it.startsWith("JARVIS: ") }
             ?.removePrefix("JARVIS: ")?.substringBefore('\u0002')
             ?: return "There is no answer to save yet."
@@ -162,7 +170,7 @@ object Extras {
             chunk.forEachIndexed { i, line -> page.canvas.drawText(line, 40f, 60f + i * 17, paint) }
             document.finishPage(page)
         }
-        val name = "jarvis-${System.currentTimeMillis()}.pdf"
+        val name = fileName ?: "jarvis-${System.currentTimeMillis()}.pdf"
         val saved = download(context, name, "application/pdf") { document.writeTo(it) }
         document.close()
         return if (saved) "Saved $name in Downloads." else "I could not save the PDF."

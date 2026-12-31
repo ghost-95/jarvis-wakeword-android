@@ -937,12 +937,21 @@ object Missions {
         }
         if (stopped(context, id)) return
         val passed = verdict.trim().uppercase().startsWith("PASS")
+        // The sources the research steps collected go under the report
+        val links = SearchQuality.links((0 until steps.length())
+            .joinToString("\n") { steps.getJSONObject(it).optString("output") }).filter { it !in result }
+        if (links.isNotEmpty()) result += "\n\nSources:\n" + links.joinToString("\n")
         val name = "jarvis-mission-$id.txt"
-        val saved = Extras.download(context, name, "text/plain") { it.write(result.toByteArray()) }
+        val saved = Extras.download(context, name, "text/plain") { it.write(result.toByteArray()) } &&
+            Extras.saved(context, name)
+        val report = "jarvis-mission-$id.pdf"
+        Extras.pdf(context, result, report)
+        val hasPdf = Extras.saved(context, report)
         val share = Regex("\\b(send|share|post|publish|email|message)\\b", RegexOption.IGNORE_CASE).containsMatchIn(goal)
         progress(context, id) {
             it.put("result", result).put("verdict", verdict.take(2000))
-            if (saved) log(it, "Saved $name in Downloads")
+            log(it, if (saved) "Checked: $name is in Downloads" else "Could not save $name")
+            log(it, if (hasPdf) "Checked: $report is in Downloads" else "Could not save the PDF")
             val completed = (0 until steps.length()).count {
                 steps.getJSONObject(it).optString("status") == "DONE"
             }

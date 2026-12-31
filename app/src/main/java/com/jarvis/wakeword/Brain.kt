@@ -336,6 +336,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             // Holdings are handled before other commands, so nothing else acts on the same words
             val lesson = if (file == null) Teaching.handle(context, message) ?: ProjectNotes.handle(context, message)
                     ?: MemoryCommands.handle(context, message)
+                    ?: ToolKit.handle(context, message)
                 else null
             val portfolio = lesson ?: if (file == null) Portfolios.handle(context, message)
                 else Portfolios.import(context, message, file)
@@ -394,7 +395,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 planned -> agent()
                 file == null && Regex("^(?:(?:turn on|switch on|switch to|enable) )?(?:the )?online(?: mode)?(?: on)?$|^go online$")
                     .matches(spoken) -> {
-                    prefs(context).edit().putBoolean("offline", false).apply()
+                    prefs(context).edit().putBoolean("offline", false).putBoolean("hybrid", false).apply()
                     Offline.unload()
                     if (Offline.active(context)) "I still cannot reach the internet, so I am answering offline."
                     else "Online mode is on."
@@ -415,6 +416,12 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     prefs(context).edit().putBoolean("follow_up", on).apply()
                     if (on) "After an answer I will listen for your next question."
                     else "After an answer I will wait for Hey JARVIS."
+                }
+                file == null && spoken in listOf("hybrid mode on", "hybrid mode off", "hybrid mode") -> {
+                    use("DEVICE")
+                    val on = !spoken.endsWith("off")
+                    prefs(context).edit().putBoolean("hybrid", on).putBoolean("offline", false).apply()
+                    Offline.mode(context)
                 }
                 file == null && spoken in listOf("router status", "show router", "which model did you use") -> {
                     use("DEVICE")
@@ -456,15 +463,14 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     "Autopilot is ${if (on) "on" else "off"}."
                 }
                 file == null && research == null && asksOnline(spoken) -> {
-                    prefs(context).edit().putBoolean("offline", false).apply()
+                    prefs(context).edit().putBoolean("offline", false).putBoolean("hybrid", false).apply()
                     Offline.unload()
                     if (Offline.active(context)) "I cannot reach the internet right now, so I am answering offline."
                     else "I am online now."
                 }
                 file == null && Regex("^(are you|which mode|what mode).*\\b(online|offline|mode)\\b.*")
                     .matches(spoken) ->
-                    if (Offline.active(context)) "I am offline right now. Say: online mode on."
-                    else "I am online."
+                    Offline.mode(context)
                 file == null && Finance.handle(context, message)?.also { money = it } != null -> {
                     use("SCOUT")
                     money
@@ -560,7 +566,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     val on = Regex("\\bon\\b").containsMatchIn(plain)
                     prefs(context).edit().putBoolean("offline", on).apply()
                     if (!on) Offline.unload()
-                    if (on && !Offline.ready(context)) Offline.status(context)
+                    if (on && !Offline.ready(context)) "Offline mode is on. " + Offline.status(context)
                     else "Offline mode is ${if (on) "on" else "off"}."
                 }
                 file == null && plain in listOf("offline status", "offline brain") -> Offline.status(context)
@@ -1253,6 +1259,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             tavilyApiKey = key,
             geminiVerifier = if (wantsCrossCheck) ({ prompt -> gemini(context, prompt, quick = true) }) else null
         )
+        ResearchLog.add(context, query, result.sources.map { it.url })
 
         val evidence = buildString {
             appendLine("TODAY'S DATE FOR VERIFICATION: " + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm z", java.util.Locale.ENGLISH).format(java.util.Date()) + " — Prioritize LIVE/today's match or news; NEVER report an older match in a series as the latest!")

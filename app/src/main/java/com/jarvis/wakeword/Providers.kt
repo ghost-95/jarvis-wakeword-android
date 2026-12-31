@@ -107,9 +107,10 @@ object Providers {
     // ---------- Fish Audio primary voice ----------
 
     fun voiceReady(context: Context): Boolean =
-        Vault.get(context, "fish").isNotBlank()
+        Vault.get(context, "fish").isNotBlank() && !Offline.active(context) && !Offline.hybrid(context)
 
     private fun fishAudio(context: Context, text: String): ByteArray {
+        check(!Offline.active(context) && !Offline.hybrid(context)) { "Cloud voice is off in this mode." }
         val key = Vault.get(context, "fish")
         check(key.isNotBlank()) { "Fish Audio API key is missing." }
 

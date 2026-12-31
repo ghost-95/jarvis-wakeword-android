@@ -201,9 +201,13 @@ class UniversalSearchFivePhase(private val context: Context) {
         }
 
         val sources = rawSources
-            .sortedByDescending { sourceScore(it, category, todayDate, todayStr) }
+            .sortedByDescending { sourceScore(it, category, todayDate, todayStr) + SearchQuality.credibility(it.domain) }
             // One page per website, so ten sources means ten different sites
             .distinctBy { it.domain.lowercase(Locale.ROOT).ifBlank { it.url } }
+            .fold(mutableListOf<Source>()) { kept, source ->
+                if (kept.none { SearchQuality.sameStory(it.snippet, source.snippet) }) kept.add(source)
+                kept
+            }
             .take(12)
 
         val nowText = SimpleDateFormat("yyyy-MM-dd HH:mm z", Locale.ENGLISH).format(Date())
@@ -212,7 +216,7 @@ class UniversalSearchFivePhase(private val context: Context) {
             appendLine("RULE: Strictly prioritize results matching TODAY ($todayDate / $todayStr). NEVER claim there is no live match if any snippet mentions today's match or live score.")
             appendLine("Query: $refined")
             sources.forEachIndexed { i, s ->
-                appendLine("${i + 1}. ${s.title} (${s.domain}) [Published: ${s.publishedDate ?: "unknown"}]")
+                appendLine("${i + 1}. ${s.title} (${s.domain}) [Published: ${SearchQuality.ageNote(s.publishedDate, System.currentTimeMillis())}]")
                 appendLine(s.snippet.take(800))
                 appendLine("URL: ${s.url}")
             }
