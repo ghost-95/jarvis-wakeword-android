@@ -435,6 +435,12 @@ class HudActivity : Activity() {
         val words = input.text.toString().trim()
         val selectedFiles = attachments.toList()
         if (words.isEmpty() && selectedFiles.isEmpty()) return
+        if (selectedFiles.isEmpty() && Spoken.isHush(words)) {
+            input.setText("")
+            Providers.stop()
+            if (WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
+            return
+        }
         if (busy) return
         input.setText("")
         if (selectedFiles.isEmpty()) return command(words)
@@ -1505,7 +1511,7 @@ class HudActivity : Activity() {
     private fun speak(words: String, done: () -> Unit = {}) {
         // While a voice conversation is running, the voice service does the talking
         if (WakeWordService.conversing) return done()
-        val clean = words.substringBefore('\u0002').substringBefore("\n\nSource").take(20000)
+        val clean = Spoken.text(words.substringBefore('\u0002').substringBefore("\n\nSource")).take(20000)
         Providers.speak(this, clean, { done() }, { done() })
     }
 

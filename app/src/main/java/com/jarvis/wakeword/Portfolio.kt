@@ -109,29 +109,71 @@ object Portfolio {
         return out
     }
 
+    /** A column heading without units, brackets or spelling differences. */
+    private fun heading(cell: String) = cell.lowercase(Locale.ROOT)
+        .replace(Regex("\\(.*?\\)|\\[.*?]|[₹$.]|\\binr\\b"), " ")
+        .replace("average", "avg").replace("number of", "no of")
+        .replace(Regex("\\s+"), " ").trim()
+
+    private val NAMES = listOf("instrument", "symbol", "stock name", "stock", "scrip", "scrip name", "security name",
+        "company name", "company", "scheme name", "scheme", "fund name", "fund", "investment name", "investment",
+        "asset name", "name")
+    private val FUND_HEADINGS = listOf("scheme name", "scheme", "fund name", "fund")
+    private val COUNTS = listOf("qty", "quantity", "units", "quantity available", "total quantity", "total units",
+        "holding quantity", "holding units", "units held", "balance units", "no of units", "current units",
+        "no of shares", "shares")
+    private val COSTS = listOf("avg cost", "avg price", "avg cost price", "avg buy price", "avg nav", "buy price",
+        "avg buy nav", "avg purchase nav", "avg purchase price", "purchase price", "avg unit cost")
+    private val TOTALS = listOf("invested amount", "invested value", "invested", "total invested", "amount invested",
+        "investment amount", "cost value", "buy value", "total cost")
+    private val FUND_NAME = Regex("\\b(fund|fof|direct|growth|elss|index)\\b", RegexOption.IGNORE_CASE)
+
     /** Holdings from a broker's CSV file. Empty when the columns are not recognised. */
     fun csv(text: String, stockKind: Kind = Kind.NSE): List<Holding> {
         val rows = text.removePrefix("\uFEFF").split(Regex("\r?\n")).map { cells(it) }
-        val names = listOf("instrument", "symbol", "stock name", "scheme name", "company name", "company")
-        val counts = listOf("qty.", "qty", "quantity", "units", "quantity available")
-        val costs = listOf("avg. cost", "average price", "average cost", "avg price", "avg. price",
-            "average buy price", "average nav", "avg nav", "buy price")
         for ((at, row) in rows.withIndex()) {
-            val head = row.map { it.lowercase(Locale.ROOT) }
-            val name = head.indexOfFirst { it in names }
-            val count = head.indexOfFirst { it in counts }
-            val cost = head.indexOfFirst { it in costs }
-            if (name < 0 || count < 0 || cost < 0) continue
-            val kind = if (head[name] == "scheme name") Kind.FUND else stockKind
-            return rows.drop(at + 1).mapNotNull { line ->
+            val head = row.map { heading(it) }
+            // The most exact name column wins when there are several
+            val name = NAMES.firstNotNullOfOrNull { wanted -> head.indexOf(wanted).takeIf { it >= 0 } } ?: continue
+            val count = head.indexOfFirst { it in COUNTS }
+            val cost = head.indexOfFirst { it in COSTS }
+            val total = head.indexOfFirst { it in TOTALS }
+            if (count < 0 || (cost < 0 && total < 0)) continue
+            val found = rows.drop(at + 1).mapNotNull { line ->
                 val title = line.getOrNull(name).orEmpty()
+                if (title.isEmpty() || title.lowercase(Locale.ROOT).startsWith("total")) return@mapNotNull null
                 val quantity = number(line.getOrNull(count).orEmpty()) ?: return@mapNotNull null
-                val paid = number(line.getOrNull(cost).orEmpty()) ?: return@mapNotNull null
-                if (title.isEmpty() || quantity <= 0) null
-                else Holding(kind, if (kind == Kind.FUND) title else title.uppercase(Locale.ROOT), quantity, paid)
+                if (quantity <= 0) return@mapNotNull null
+                val paid = (if (cost >= 0) number(line.getOrNull(cost).orEmpty()) else null)
+                    ?: (if (total >= 0) number(line.getOrNull(total).orEmpty())?.div(quantity) else null)
+                    ?: return@mapNotNull null
+                val kind = if (head[name] in FUND_HEADINGS || FUND_NAME.containsMatchIn(title)) Kind.FUND else stockKind
+                Holding(kind, if (kind == Kind.FUND) title else title.uppercase(Locale.ROOT), quantity, paid)
             }
+            if (found.isNotEmpty()) return found
         }
         return emptyList()
+    }
+
+    /** The line that looks most like column headings, to show what a file really contains. */
+    fun headings(text: String): String = text.split(Regex("\r?\n")).take(40)
+        .map { line -> cells(line).filter { it.isNotEmpty() && number(it) == null } }
+        .maxByOrNull { it.size }.orEmpty().joinToString(", ").take(300)
+
+    private val FILLER = setOf("fund", "mutual", "plan", "scheme", "option", "the")
+    private fun fundWords(text: String) = text.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+"))
+        .filter { it.isNotEmpty() && it !in FILLER }.toSet()
+
+    /** The one scheme that fits [name] best, from pairs of code and scheme name. Null when unsure. */
+    fun bestScheme(name: String, schemes: List<Pair<String, String>>): Pair<String, String>? {
+        val wanted = fundWords(name)
+        if (wanted.isEmpty()) return null
+        val payout = setOf("idcw", "dividend", "bonus")
+        val fits = schemes.map { it to fundWords(it.second) }.filter { (_, words) ->
+            words.containsAll(wanted) && (words - wanted).none { it in payout || it == "direct" || it == "regular" }
+        }
+        val fewest = fits.minOfOrNull { (it.second - wanted).size } ?: return null
+        return fits.filter { (it.second - wanted).size == fewest }.singleOrNull()?.first
     }
 
     private fun money(symbol: String, value: Double) = symbol + String.format(Locale.US, "%,.2f", value)

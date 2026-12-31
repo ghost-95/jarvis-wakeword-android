@@ -52,21 +52,34 @@ object Portfolios {
 
     /** "Import portfolio" with a broker's CSV file attached. */
     fun import(context: Context, message: String, file: Attachment): String? {
-        if (!Regex("\\b(import|add|load|update)\\b.*\\b(portfolio|holdings)\\b", RegexOption.IGNORE_CASE)
+        if (!Regex("\\b(import|add|load|update)\\b.*\\b(portfoli\\w*|holdings?)\\b", RegexOption.IGNORE_CASE)
                 .containsMatchIn(message)) return null
-        val whole = file.localPath?.let { File(it) }?.takeIf { it.isFile && it.length() < 2_000_000 }?.readText()
+        val local = file.localPath?.let { File(it) }?.takeIf { it.isFile && it.length() < 2_000_000 }
+        val whole = runCatching {
+            if (file.name.endsWith(".xlsx", true)) local?.inputStream()?.use { Spreadsheet.csv(it) }
+            else local?.readText()
+        }.getOrNull() ?: file.text.orEmpty()
         val kind = if (Regex("\\b(us|american)\\b", RegexOption.IGNORE_CASE).containsMatchIn(message))
             Portfolio.Kind.US else Portfolio.Kind.NSE
-        val found = Portfolio.csv(whole ?: file.text.orEmpty(), kind)
-        if (found.isEmpty()) return "I could not read holdings from ${file.name}. I need a CSV file with columns " +
-            "for name, quantity and average price. Excel files must be saved as CSV first."
+        val found = Portfolio.csv(whole, kind)
+        if (found.isEmpty()) return "I could not read holdings from ${file.name}. I need columns for name, " +
+            "quantity and average price or invested amount." + Portfolio.headings(whole).let {
+                if (it.isEmpty()) "" else " The headings I found are: $it"
+            }
         save(context, Portfolio.replace(all(context), found))
         return "Imported ${found.size} holdings from ${file.name}. Say: show portfolio."
     }
 
     /** Network work, so call from a background thread. */
     fun summary(context: Context): String {
-        val all = all(context)
+        val saved = all(context)
+        // A fund from a statement has no scheme code yet; find it once and keep it
+        val all = saved.map { h ->
+            if (h.kind != Portfolio.Kind.FUND || h.code.isNotEmpty()) h
+            else runCatching { Portfolio.bestScheme(h.name, candidates(h.name)) }.getOrNull()
+                ?.let { h.copy(code = it.first) } ?: h
+        }
+        if (all != saved) save(context, all)
         val prices = arrayOfNulls<Portfolio.Price>(all.size)
         all.indices.chunked(6).forEach { group ->
             group.map { i ->
@@ -95,6 +108,18 @@ object Portfolios {
 
     private fun day(millis: Long) = SimpleDateFormat("d MMM, h:mm a", Locale.US).format(Date(millis))
 
+    /** Funds the price service lists for the first words of a name. */
+    private fun candidates(name: String): List<Pair<String, String>> {
+        val words = name.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
+        for (count in listOf(3, 2)) {
+            val found = JSONArray(get("https://api.mfapi.in/mf/search?q=" +
+                URLEncoder.encode(words.take(count).joinToString(" "), "UTF-8")))
+            if (found.length() > 0) return (0 until found.length()).map { found.getJSONObject(it) }
+                .map { it.getString("schemeCode") to it.getString("schemeName") }
+        }
+        return emptyList()
+    }
+
     /** Scheme code and name of every fund that has all the words. */
     private fun schemes(name: String): List<Pair<String, String>> {
         fun words(text: String) = text.lowercase(Locale.ROOT).split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
@@ -115,7 +140,7 @@ object Portfolios {
             Portfolio.Price(coin.getDouble("inr"), day(coin.getLong("last_updated_at") * 1000))
         }
         Portfolio.Kind.FUND -> {
-            val code = h.code.ifEmpty { schemes(h.name).singleOrNull()?.first.orEmpty() }
+            val code = h.code
             if (code.isEmpty()) null else {
                 val latest = JSONObject(get("https://api.mfapi.in/mf/$code/latest")).getJSONArray("data").getJSONObject(0)
                 Portfolio.Price(latest.getString("nav").toDouble(), latest.getString("date"))

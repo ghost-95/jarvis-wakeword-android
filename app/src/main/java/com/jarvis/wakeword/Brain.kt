@@ -334,7 +334,8 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 RegexOption.IGNORE_CASE
             ).containsMatchIn(message)
             // Holdings are handled before other commands, so nothing else acts on the same words
-            val lesson = if (file == null) Teaching.handle(context, message) else null
+            val lesson = if (file == null) Teaching.handle(context, message) ?: ProjectNotes.handle(context, message)
+                else null
             val portfolio = lesson ?: if (file == null) Portfolios.handle(context, message)
                 else Portfolios.import(context, message, file)
             var scoreLinks = ""

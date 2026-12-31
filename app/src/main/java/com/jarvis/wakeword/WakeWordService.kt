@@ -461,7 +461,7 @@ class WakeWordService : Service() {
         if (interruptible && Brain.prefs(this).getBoolean("talk_over_v2", false)) bargeIn.start()
 
         if (Providers.voiceReady(this)) {
-            Providers.speak(this, text, { finishedSpeaking(id) }) {
+            Providers.speak(this, Spoken.text(text), { finishedSpeaking(id) }) {
                 if (id == utterance && !destroyed) {
                     note("Fish voice failed: ${Providers.voiceError.take(80)}")
                     phoneVoice(text, id)
@@ -473,7 +473,7 @@ class WakeWordService : Service() {
     }
 
     private fun phoneVoice(text: String, id: String) {
-        val pieces = text.take(20000).chunked(3000)
+        val pieces = Spoken.text(text).take(20000).chunked(3000)
         pieces.dropLast(1).forEachIndexed { index, piece ->
             tts?.speak(
                 piece,
@@ -907,6 +907,7 @@ class WakeWordService : Service() {
 
     private fun heard(words: String) {
         if (destroyed) return
+        if (Spoken.isEmpty(words)) return missed()
 
         misses = 0
 
