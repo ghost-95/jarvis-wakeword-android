@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -77,6 +79,15 @@ object CloudSpeech {
             if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId)
                 ?.apply { enabled = true } else null
         }.getOrNull()
+        // Takes JARVIS's own voice out of what it hears, and lifts quiet speech
+        val echo = runCatching {
+            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId)
+                ?.apply { enabled = true } else null
+        }.getOrNull()
+        val gain = runCatching {
+            if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(recorder.audioSessionId)
+                ?.apply { enabled = true } else null
+        }.getOrNull()
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Could not open the microphone." }
             recorder.startRecording()
@@ -114,6 +125,8 @@ object CloudSpeech {
         } finally {
             runCatching { recorder.stop() }
             quieter?.release()
+            echo?.release()
+            gain?.release()
             recorder.release()
         }
     }
@@ -162,6 +175,8 @@ object CloudSpeech {
             "--$edge\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
         field("model", "whisper-large-v3-turbo")
         field("temperature", "0")
+        // Names it would otherwise mishear
+        field("prompt", "Jarvis, Hinglish.")
         when (Brain.prefs(context).getString("lang", "")) {
             "hindi" -> field("language", "hi")
             "english" -> field("language", "en")

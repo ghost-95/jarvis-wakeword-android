@@ -76,6 +76,10 @@ class WakeWordService : Service() {
     private var recognitionGeneration = 0
     private var recognitionRetry = 0
     private var followingUp = false
+    private var followUpWait = VoiceFlow.FOLLOW_UP_WAIT
+    private var lastAnswer = ""
+
+    private fun handsFree() = Brain.prefs(this).getBoolean("hands_free", false)
     private var wokeByPhrase = false
 
     private fun count(name: String, by: Int = 1) {
@@ -621,7 +625,7 @@ class WakeWordService : Service() {
         sendStatus(STATE_LISTENING, "Listening…")
         voskSession = CloudSpeech.start(
             this,
-            if (followingUp) VoiceFlow.FOLLOW_UP_WAIT else VoiceFlow.FIRST_WAIT,
+            if (followingUp) followUpWait else VoiceFlow.FIRST_WAIT,
             { message -> if (!destroyed && talking) sendStatus(STATE_LISTENING, message) },
             { words ->
                 if (!destroyed && talking) {
@@ -915,8 +919,14 @@ class WakeWordService : Service() {
 
 
     private fun missed() {
-        // One short wait for a follow-up, then back to standby
-        if (followingUp) return waitForWakeWord()
+        // One wait for a follow-up, or three when hands-free, then back to standby
+        if (followingUp) {
+            if (!handsFree() || ++misses >= 3) return waitForWakeWord()
+            main.postDelayed({
+                if (!destroyed && talking) listen()
+            }, 300)
+            return
+        }
         if (wokeByPhrase && misses == 0) {
             count("false_wakes")
             wokeByPhrase = false
@@ -935,8 +945,31 @@ class WakeWordService : Service() {
     private fun heard(words: String) {
         if (destroyed) return
         if (Spoken.isEmpty(words)) return missed()
+        if (Talk.onlyFiller(words)) return missed()
+        if (Talk.wantsTime(words)) {
+            followingUp = true
+            followUpWait = 30_000
+            misses = 0
+            say("Take your time.") { listen() }
+            return
+        }
+        if (Talk.wantsRepeat(words) && lastAnswer.isNotBlank()) {
+            interruptible = true
+            say(lastAnswer) {
+                interruptible = false
+                detector?.stop()
+                listenForFollowUp()
+            }
+            return
+        }
         if (followingUp) {
-            if (VoiceFlow.endsFollowUp(words)) return waitForWakeWord()
+            if (VoiceFlow.endsFollowUp(words)) {
+                if (!handsFree()) return waitForWakeWord()
+                // Hands-free stays open through a stray word
+                if (words.lowercase().trim().trimEnd('.', '!') !in listOf("bas", "that's all", "that is all"))
+                    return missed()
+                return waitForWakeWord()
+            }
             count("follow_ups")
             followingUp = false
         }
@@ -988,7 +1021,14 @@ class WakeWordService : Service() {
         sendStatus(STATE_THINKING, "Thinking…")
         val asked = android.os.SystemClock.elapsedRealtime()
 
+        // A slow answer should not sound like silence
+        main.postDelayed({
+            if (!destroyed && talking && question == turn && afterSpeech == null && !Providers.voiceReady(this))
+                tts?.speak("One moment.", TextToSpeech.QUEUE_FLUSH, null, "filler")
+        }, 4500)
+
         Thread {
+            Brain.spokenTurn.set(true)
             val answer = try {
                 Brain.reply(this, words)
             } catch (e: Exception) {
@@ -998,6 +1038,8 @@ class WakeWordService : Service() {
             main.post {
                 if (destroyed || question != turn) return@post
 
+                lastAnswer = answer
+                followUpWait = Talk.followUpWait(answer, handsFree())
                 count("answers")
                 count("answer_millis", (android.os.SystemClock.elapsedRealtime() - asked).toInt())
                 note("Answered: ${answer.replace('\n', ' ').take(60)}")
@@ -1024,7 +1066,7 @@ class WakeWordService : Service() {
             ) return@postDelayed waitForWakeWord()
             followingUp = true
             misses = 0
-            sendStatus(STATE_LISTENING, "Anything else?")
+            sendStatus(STATE_LISTENING, if (handsFree()) "Hands-free. Say: stop listening." else "Anything else?")
             listen()
         }, 400)
     }

@@ -22,7 +22,7 @@ object Spoken {
                 at++
             }
         }
-        return out.joinToString("\n").replace(Regex("https?://\\S+"), "").trim()
+        return Talk.speakable(out.joinToString("\n")).replace(Regex("https?://\\S+"), "").trim()
     }
 
     /** A typed or spoken word that only means "be quiet". */

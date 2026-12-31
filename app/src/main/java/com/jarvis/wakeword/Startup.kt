@@ -147,25 +147,27 @@ object Startup {
 
     fun greeting(context: Context, report: Report): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val hello = when (hour) {
-            in 5..11 -> "Good morning, Sir."
-            in 12..16 -> "Good afternoon, Sir."
-            in 17..21 -> "Good evening, Sir."
-            else -> "You are up late, Sir."
-        }
+        val prefs = Brain.prefs(context)
+        val name = prefs.getString("address", "").orEmpty().ifBlank { "Sir" }
+        val now = System.currentTimeMillis()
+        val back = Greet.isReturn(now, prefs.getLong("greeted_at", 0))
+        prefs.edit().putLong("greeted_at", now).apply()
+        val hello = if (back) "Welcome back, $name." else Greet.hello(hour, name)
         val words = StringBuilder(hello)
         val broken = report.problems.filter { it.level == DOWN }
         words.append(
-            if (report.problems.isEmpty()) " All systems and agents are working."
+            // A second greeting the same morning only mentions what is broken
+            if (back && broken.isEmpty()) ""
+            else if (report.problems.isEmpty()) " All systems and agents are working."
             else if (broken.isEmpty()) " Everything essential works, with ${report.problems.size} items limited."
             else " ${broken.size} items need attention, starting with ${broken.first().name.lowercase()}: ${broken.first().note}."
         )
         val events = today(context)
-        if (events.isNotEmpty()) words.append(" You have ${events.size} things left today. Next is ${events.first().replace("  ", ", ")}.")
+        words.append(Greet.events(events.size, events.firstOrNull().orEmpty().replace("  ", ", ")))
         if (Missions.needingPermission(context) != null) words.append(" A task is waiting for your permission.")
         val ideas = Team.pending(context).size
         if (ideas > 0) words.append(" I also have ${if (ideas == 1) "an idea" else "$ideas ideas"} to share with you.")
-        words.append(if (hour >= 22 || hour < 5) " Tell me what you need, then get some rest." else " What shall we do?")
+        words.append(" " + Greet.closing(hour, (now / 3_600_000L).toInt()))
         return words.toString()
     }
 }

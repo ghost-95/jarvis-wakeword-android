@@ -31,6 +31,11 @@ class Attachment(
 
 object Brain {
 
+    /** Set on the thread that answers a spoken question. */
+    val spokenTurn = ThreadLocal<Boolean>()
+
+    private fun voiceStyle() = if (spokenTurn.get() == true) Talk.SPOKEN_STYLE else ""
+
     private const val PERSONA = """You are J.A.R.V.I.S. Always understand what language the user is speaking (English, Hindi, Hinglish, or any other language) and reply naturally in that exact same language., the user's personal AI assistant.
 Be friendly, warm, intelligent and conversational, with restrained dry wit, never at the
 user's expense. Understand English, Hindi and Hinglish. Be helpful but not blindly agreeable:
@@ -365,7 +370,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                 AgentTools.needsPlanning(message) && AgentTools.ready(context)
             fun agent(): String {
                 val (reply, links) = AgentTools.run(
-                    context, PERSONA, message, history.map { it.first to it.second },
+                    context, PERSONA + voiceStyle(), message, history.map { it.first to it.second },
                     { search(context, it) },
                     { name, key, body ->
                         post("https://generativelanguage.googleapis.com/v1beta/models/$name:generateContent",
@@ -1095,7 +1100,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         if (agent.name == "CODER" && attached.isEmpty() && Routing.allows(selected, "openrouter") &&
             Providers.brainReady(context)) {
             runCatching {
-                return Providers.chat(context, PERSONA, history.takeLast(10).map { it.first to it.second.take(2000) } +
+                return Providers.chat(context, PERSONA + voiceStyle(), history.takeLast(10).map { it.first to it.second.take(2000) } +
                     ("user" to prompt))
             }
         }
@@ -1117,7 +1122,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             "english" -> "\nReply in English."
             else -> ""
         }
-        val system = "$PERSONA$web$language${Teaching.brief(context, agent)}\nCurrent date and time: $now\n$recalled"
+        val system = "$PERSONA${voiceStyle()}$web$language${Teaching.brief(context, agent)}\nCurrent date and time: $now\n$recalled"
 
         val contents = JSONArray()
         // All agents share one conversation, so switching agent does not lose it

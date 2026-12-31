@@ -134,7 +134,19 @@ object Care {
         return when (said) {
             "action log", "what did you do" -> ActionLog.report(context)
             "what went wrong", "why did it fail", "what failed" -> FaultLog.report(context)
-            else -> Library.handle(context, message, null)
+            "hands free on", "hands-free on", "hands free mode" -> {
+                Brain.prefs(context).edit().putBoolean("hands_free", true).putBoolean("follow_up", true).apply()
+                "Hands-free is on. After each answer I keep listening. Say stop listening to end."
+            }
+            "hands free off", "hands-free off" -> {
+                Brain.prefs(context).edit().putBoolean("hands_free", false).apply()
+                "Hands-free is off."
+            }
+            else -> Regex("(?i)^address me as ([\\p{L} .']{1,30})$").find(message.trim().trimEnd('.', '!'))?.let {
+                val name = it.groupValues[1].trim()
+                Brain.prefs(context).edit().putString("address", name).apply()
+                "Very well, $name."
+            } ?: Library.handle(context, message, null)
         }
     }
 }
