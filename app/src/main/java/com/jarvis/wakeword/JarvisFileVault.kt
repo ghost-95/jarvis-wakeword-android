@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import java.io.File
 import java.io.InputStreamReader
-import java.security.MessageDigest
+import java.security.MessageDigest\nimport java.util.UUID
 
 object JarvisFileVault {
     data class Stored(
@@ -24,15 +24,18 @@ object JarvisFileVault {
             "jarvis_file_vault"
         ).apply { mkdirs() }
 
+        // These are private staged copies, not the user's original documents.
+        // Remove only copies older than 30 days.
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+        dir.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }
+            ?.forEach { runCatching { it.delete() } }
+
         val safe = originalName
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .take(100)
             .ifBlank { "attachment" }
 
-        val target = File(
-            dir,
-            "${System.currentTimeMillis()}_$safe"
-        )
+        val target = File(dir, "${UUID.randomUUID()}_$safe")
 
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L

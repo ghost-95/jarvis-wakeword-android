@@ -256,6 +256,19 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         }
         val label = if (file == null) said else "$said\n📎 ${file.name}"
         show("YOU: $label")
+
+        // Existing call, SMS, calendar and schedule flow.
+        // PhoneControl asks for confirmation before sensitive actions.
+        if (file == null) {
+            val deviceReply = Commands.handle(context, said)
+            if (deviceReply != null) {
+                history.add(Triple("user", said, "CORE"))
+                history.add(Triple("model", deviceReply, "CORE"))
+                show("JARVIS: $deviceReply")
+                return deviceReply
+            }
+        }
+
         AgentBoard.set(context, "CORE", said, true)
         followUp = if (file == null) recall(said) else null
         if (file != null) keepFile(file)

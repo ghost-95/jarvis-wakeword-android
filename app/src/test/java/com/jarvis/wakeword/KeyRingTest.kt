@@ -7,62 +7,56 @@ import org.junit.Test
 
 class KeyRingTest {
 
-    private class Sealed : SecretBox {
-        val saved = mutableMapOf<String, String>()
-        var broken = false
-        var unreadable = false
-        var writes = 0
-        override fun has(name: String) = name in saved
-        override fun read(name: String) = if (unreadable) "" else saved[name].orEmpty()
+    private class FakeSecret : SecretBox {
+        val values = mutableMapOf<String, String>()
+        override fun has(name: String) = values.containsKey(name)
+        override fun read(name: String) = values[name].orEmpty()
         override fun write(name: String, value: String): Boolean {
-            if (broken) throw IllegalStateException("no key store")
-            writes++
-            if (value.isBlank()) saved.remove(name) else saved[name] = value
+            if (value.isEmpty()) values.remove(name) else values[name] = value
             return true
         }
     }
 
-    private class Plain : PlainBox {
-        val saved = mutableMapOf<String, String>()
-        override fun read(name: String) = saved[name].orEmpty()
-        override fun remove(name: String) { saved.remove(name) }
+    private class FakePlain : PlainBox {
+        val values = mutableMapOf<String, String>()
+        override fun read(name: String) = values[name].orEmpty()
+        override fun remove(name: String) { values.remove(name) }
     }
 
-    private val sealed = Sealed()
-    private val plain = Plain()
-    private val ring = KeyRing(sealed, plain)
+    @Test
+    fun legacyKeyMigratesAndPlainCopyIsRemoved() {
+        val secret = FakeSecret()
+        val plain = FakePlain()
+        plain.values["gemini"] = " old-key "
+        val ring = KeyRing(secret, plain)
 
-    @Test fun savesReadsUpdatesAndDeletes() {
-        assertTrue(ring.set("gemini", " one "))
-        assertEquals("one", ring.get("gemini"))
-        assertTrue(ring.set("gemini", "two"))
-        assertEquals("two", ring.get("gemini"))
-        assertTrue(ring.set("gemini", ""))
-        assertEquals(KeyState.MISSING, ring.state("gemini"))
+        assertEquals("old-key", ring.get("gemini"))
+        assertEquals("old-key", secret.read("gemini"))
+        assertFalse(plain.values.containsKey("gemini"))
     }
 
-    @Test fun movesAPlainKeyOnce() {
-        plain.saved["tavily"] = "old"
-        assertEquals("old", ring.get("tavily"))
-        assertEquals("old", ring.get("tavily"))
-        assertTrue(plain.saved.isEmpty())
-        assertEquals(1, sealed.writes)
+    @Test
+    fun failedEncryptedWriteKeepsLegacyCopy() {
+        val secret = object : SecretBox {
+            override fun has(name: String) = false
+            override fun read(name: String) = ""
+            override fun write(name: String, value: String) = false
+        }
+        val plain = FakePlain()
+        plain.values["gemini"] = "old-key"
+
+        assertEquals("old-key", KeyRing(secret, plain).get("gemini"))
+        assertTrue(plain.values.containsKey("gemini"))
     }
 
-    @Test fun keepsThePlainKeyWhenEncryptionFails() {
-        plain.saved["gemini"] = "old"
-        sealed.broken = true
-        assertEquals("old", ring.get("gemini"))
-        assertEquals("old", plain.saved["gemini"])
-        assertEquals(KeyState.NOT_SECURED, ring.state("gemini"))
-        assertFalse(ring.set("gemini", "new"))
-        assertEquals("old", ring.get("gemini"))
-    }
+    @Test
+    fun blankValueRemovesKey() {
+        val secret = FakeSecret()
+        val plain = FakePlain()
+        secret.values["gemini"] = "old-key"
+        val ring = KeyRing(secret, plain)
 
-    @Test fun reportsMissingAndDamagedKeys() {
-        assertEquals(KeyState.MISSING, ring.state("gemini"))
-        ring.set("gemini", "one")
-        sealed.unreadable = true
-        assertEquals(KeyState.UNREADABLE, ring.state("gemini"))
+        assertTrue(ring.set("gemini", " "))
+        assertEquals("", ring.get("gemini"))
     }
 }

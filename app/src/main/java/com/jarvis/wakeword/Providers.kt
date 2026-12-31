@@ -459,6 +459,10 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
+            "keys" -> "Gemini: " +
+                (if (Keys.has(context, "gemini")) "saved" else "missing") +
+                "\\nTavily: " +
+                (if (Keys.has(context, "tavily")) "saved" else "missing")
             "whisper" -> if (Vault.get(context, "openai").isNotBlank()) {
                 "KEY SAVED: Whisper will be tested during your next voice session."
             } else {

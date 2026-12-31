@@ -723,7 +723,16 @@ object Missions {
                 "Choose roles primarily by task fit; use measured specialist performance only as a cautious tie-breaker. " +
                 Team.roster(context) + learningGuidance(context) + performanceGuidance(context)
         )
-        val array = JSONArray(text.substring(text.indexOf('['), text.lastIndexOf(']') + 1))
+        val jsonStart = text.indexOf('[')
+        val jsonEnd = text.lastIndexOf(']')
+        check(jsonStart >= 0 && jsonEnd > jsonStart) {
+            "FURY returned a mission plan without a valid JSON array."
+        }
+        val array = runCatching {
+            JSONArray(text.substring(jsonStart, jsonEnd + 1))
+        }.getOrElse {
+            throw IllegalStateException("FURY returned malformed mission-plan JSON.")
+        }
         check(array.length() in 1..MAX_STEPS) { "FURY rejected a mission with an invalid number of steps." }
         val steps = JSONArray()
         val allowedAgents = setOf("RESEARCH", "PLANNING", "CODING", "FINANCE", "WRITER")
