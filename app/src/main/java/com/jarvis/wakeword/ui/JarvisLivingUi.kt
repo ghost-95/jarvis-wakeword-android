@@ -152,6 +152,7 @@ fun JarvisLivingScreen(onSpeakRequested: (agent: String, text: String) -> Unit =
 }
 
 @Composable
+@Composable
 private fun GlassCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
