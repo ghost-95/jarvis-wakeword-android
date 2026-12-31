@@ -95,63 +95,52 @@ object ApiManager {
         }
 
     /**
-     * Task-aware routing with automatic failover.
-     * Explicit provider selection is respected as the first choice.
+     * Tries the services in the router's order. Every one gets the same instructions, so a
+     * fallback still knows the date, your memories and your language.
      */
     fun routeChat(
         context: Context,
         selected: String,
-        quick: Boolean,
+        target: Router.Target,
         turns: List<Pair<String, String>>,
-        extra: String = "",
+        system: String,
         geminiFallback: () -> String
     ): String {
         val ready = Keys.ready(context)
-        val prompt = turns.lastOrNull()?.second.orEmpty().lowercase()
-        val complexTask = !quick && (
-            prompt.length > 600 ||
-            Regex(
-                "\\b(code|coding|debug|program|developer|architecture|plan|planning|" +
-                "analyze|analysis|compare|research|design|build|implement|explain in detail|" +
-                "step by step|solve)\\b"
-            ).containsMatchIn(prompt)
-        )
         Routing.problem(selected, ready)?.let { return it }
-        val available = Health.order(Routing.order(selected, quick, complexTask, ready))
+        val causes = mutableListOf<Failure.Cause>()
 
-        val failures = mutableListOf<String>()
-
-        for (provider in available) {
+        for (provider in Router.order(selected, target, ready)) {
+            val started = System.currentTimeMillis()
             try {
                 val answer = when (provider) {
                     "gemini" -> geminiFallback()
-                    "groq" -> Providers.groqChat(
-                        context,
-                        "You are JARVIS. Be accurate, helpful and concise." + extra,
-                        turns
-                    )
-                    "openrouter" -> Providers.chat(
-                        context,
-                        "You are JARVIS. Be accurate, helpful and concise." + extra,
-                        turns
-                    )
+                    "groq" -> Providers.groqChat(context, system, turns)
+                    "openrouter" -> Providers.chat(context, system, turns)
                     else -> continue
                 }
-
-                if (answer.isNotBlank()) {
-                    Health.worked(provider)
-                    return answer
-                }
-                failures += "$provider returned an empty response."
+                check(answer.isNotBlank()) { "the service sent an empty reply" }
+                val millis = System.currentTimeMillis() - started
+                Health.worked(provider, millis)
+                Router.last = "${target.name.lowercase()} request answered by $provider in ${millis / 100 / 10.0}s" +
+                    if (causes.isEmpty()) "" else " after ${causes.size} failed"
+                return answer
             } catch (e: Exception) {
                 Health.failed(provider, e.message ?: e.javaClass.simpleName)
-                failures += "$provider: ${e.message?.take(100) ?: "request failed"}"
+                causes.add(Failure.cause(e))
             }
         }
 
-        throw IllegalStateException(
-            "The AI service failed. " +
-            failures.joinToString(" | ").take(350)
-        )
+        // The network can look connected and still not work, so the phone's own model is the last resort
+        if (Failure.Cause.INTERNET in causes && selected !in Routing.PROVIDERS && Offline.ready(context)) {
+            val answer = Offline.ask(context, system, turns.lastOrNull()?.second.orEmpty())
+            if (!answer.startsWith("The offline model failed")) {
+                Router.last = "answered on the phone because the internet failed"
+                return "(Offline answer) $answer"
+            }
+        }
+
+        Router.last = "${target.name.lowercase()} request failed on every service"
+        throw IllegalStateException(Failure.advice(causes))
     }
 }

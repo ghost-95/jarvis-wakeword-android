@@ -403,6 +403,10 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     context.getSharedPreferences("voice", Context.MODE_PRIVATE).getString("log", "")
                         .orEmpty().ifEmpty { "The voice service has not recorded anything yet." }
                 }
+                file == null && spoken in listOf("router status", "show router", "which model did you use") -> {
+                    use("DEVICE")
+                    (listOf(Router.last) + Health.report()).joinToString("\n") + "\nCounted since the app started."
+                }
                 file == null && spoken in listOf("self test", "run self test", "run a self test", "test yourself") -> {
                     use("DEVICE")
                     SelfTest.run(context)
@@ -1073,9 +1077,10 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         val fast = prefs(context).getString("model", "gemini-3.5-flash-lite")
             .orEmpty().ifBlank { "gemini-3.5-flash-lite" }
         val smart = prefs(context).getString("smart_model", "gemini-3.8-flash").orEmpty()
-        val hard = !quick && (attached.isNotEmpty() ||
-            agent.name in listOf("CODER", "PLANNER") || prompt.length > 600)
-        var model = if (hard && smart.isNotBlank()) smart else fast
+        val target = Router.target(
+            prompt, quick = quick, files = attached.isNotEmpty(), hardAgent = agent.name in listOf("CODER", "PLANNER")
+        )
+        var model = if (target == Router.Target.ADVANCED && smart.isNotBlank()) smart else fast
 
         val now = SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.US).format(Date())
         val recalled = JarvisRecall.build(context, prompt) + "\n" + JarvisKnowledge.search(context, prompt)
@@ -1171,9 +1176,9 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         fun route(question: String) = ApiManager.routeChat(
             context = context,
             selected = selected,
-            quick = quick,
+            target = target,
             turns = turns + ("user" to question),
-            extra = Teaching.brief(context, agent),
+            system = system,
             geminiFallback = { geminiReply() }
         )
         if (attached.isEmpty()) return route(prompt)
