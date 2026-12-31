@@ -4,7 +4,8 @@ import android.content.Context
 import android.net.Uri
 import java.io.File
 import java.io.InputStreamReader
-import java.security.MessageDigest\nimport java.util.UUID
+import java.security.MessageDigest
+import java.util.UUID
 
 object JarvisFileVault {
     data class Stored(
