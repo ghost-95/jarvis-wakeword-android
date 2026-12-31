@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.NoiseSuppressor
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Handler
@@ -37,6 +38,7 @@ object CloudSpeech {
 
     fun start(
         context: Context,
+        wait: Int,
         onStatus: (String) -> Unit,
         onResult: (String) -> Unit,
         onError: (String) -> Unit
@@ -46,7 +48,7 @@ object CloudSpeech {
         fun post(block: () -> Unit) = main.post { if (!cancelled.get()) block() }
         Thread({
             try {
-                val sound = record(app, cancelled) { post { onStatus("Listening…") } }
+                val sound = record(app, cancelled, wait) { post { onStatus("Listening…") } }
                 if (cancelled.get()) return@Thread
                 if (sound == null) {
                     post { onResult("") }
@@ -63,13 +65,18 @@ object CloudSpeech {
     }
 
     /** Null when nobody spoke. */
-    private fun record(context: Context, cancelled: AtomicBoolean, started: () -> Unit): ByteArray? {
+    private fun record(context: Context, cancelled: AtomicBoolean, wait: Int, started: () -> Unit): ByteArray? {
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED) { "Microphone permission is missing." }
         val smallest = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(smallest > 0) { "Microphone format not supported." }
         val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(smallest, 6400))
+        // Uses the phone's own noise suppression where it has one
+        val quieter = runCatching {
+            if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(recorder.audioSessionId)
+                ?.apply { enabled = true } else null
+        }.getOrNull()
         try {
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Could not open the microphone." }
             recorder.startRecording()
@@ -100,12 +107,13 @@ object CloudSpeech {
                     noise = noise * 0.9 + level * 0.1
                     silence += length
                 }
-                if (voiced >= 250 && silence >= 2200) break
-                if (voiced < 250 && elapsed >= 10000) break
+                if (voiced >= 250 && silence >= VoiceFlow.silenceNeeded(voiced)) break
+                if (voiced < 250 && elapsed >= wait) break
             }
             return if (voiced >= 250) out.toByteArray() else null
         } finally {
             runCatching { recorder.stop() }
+            quieter?.release()
             recorder.release()
         }
     }

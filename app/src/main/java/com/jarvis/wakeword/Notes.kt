@@ -10,8 +10,16 @@ object Notes {
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
-    fun add(message: String): Pair<String, String>? = ADD.find(message.trim())?.let {
-        it.groupValues[1].trim() to it.groupValues[2].trim()
+    private val KIND = Regex(
+        "^(?:please )?project ([^:,]{1,40}?) (goal|decision|deadline|problem|file|depends on)\\s*:\\s*(.+)$",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    /** Project name and note. A goal, deadline and so on keeps its label inside the note. */
+    fun add(message: String): Pair<String, String>? {
+        ADD.find(message.trim())?.let { return it.groupValues[1].trim() to it.groupValues[2].trim() }
+        val found = KIND.find(message.trim()) ?: return null
+        return found.groupValues[1].trim() to "${found.groupValues[2].lowercase()}: ${found.groupValues[3].trim()}"
     }
 
     fun show(message: String): String? = Regex(

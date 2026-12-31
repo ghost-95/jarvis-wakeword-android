@@ -75,6 +75,13 @@ class WakeWordService : Service() {
     private var useOnDevice = false
     private var recognitionGeneration = 0
     private var recognitionRetry = 0
+    private var followingUp = false
+    private var wokeByPhrase = false
+
+    private fun count(name: String, by: Int = 1) {
+        val prefs = getSharedPreferences("voice", MODE_PRIVATE)
+        prefs.edit().putInt("stat_$name", prefs.getInt("stat_$name", 0) + by).apply()
+    }
     private var recognitionStartPending = false
     private var voskSession: VoskSpeech.Session? = null
     private var voskFailedThisSession = false
@@ -302,6 +309,8 @@ class WakeWordService : Service() {
         bargeIn.stop()
         talking = false
         interruptible = false
+        followingUp = false
+        wokeByPhrase = false
         afterSpeech = null
         quietOthers(false)
         val threshold = wakeThreshold()
@@ -353,7 +362,7 @@ class WakeWordService : Service() {
     private fun onWakeWord() {
         note("Wake word detected")
         if (!SpeakerId.enabled(this)) {
-            startTalking()
+            startTalking(true)
             return
         }
         val audio = detector?.recentAudio(2.0f) ?: return
@@ -364,8 +373,8 @@ class WakeWordService : Service() {
                 val value = score.getOrNull()
                 when {
                     // A broken model must not leave JARVIS deaf
-                    value == null -> startTalking()
-                    value >= SpeakerId.threshold(this) -> startTalking()
+                    value == null -> startTalking(true)
+                    value >= SpeakerId.threshold(this) -> startTalking(true)
                     !talking -> note("Voice lock rejected the voice (%.2f)".format(value)).also { sendStatus(
                         STATE_STANDBY,
                         "Voice not recognised (${"%.2f".format(value)})"
@@ -375,8 +384,11 @@ class WakeWordService : Service() {
         }.start()
     }
 
-    private fun startTalking() {
+    private fun startTalking(byPhrase: Boolean = false) {
         if (destroyed || (talking && !interruptible)) return
+        if (byPhrase) count(if (talking) "interrupts" else "wakes")
+        wokeByPhrase = byPhrase
+        followingUp = false
 
         talking = true
         interruptible = false
@@ -418,6 +430,8 @@ class WakeWordService : Service() {
         talking = true
         interruptible = false
         misses = 0
+        followingUp = false
+        wokeByPhrase = false
         afterSpeech = null
 
         detector?.stop()
@@ -458,7 +472,11 @@ class WakeWordService : Service() {
 
         sendStatus(STATE_SPEAKING, text)
 
-        if (interruptible && Brain.prefs(this).getBoolean("talk_over_v2", false)) bargeIn.start()
+        // Only one of the two may hold the microphone while JARVIS speaks
+        if (interruptible) {
+            if (Brain.prefs(this).getBoolean("talk_over_v2", false)) bargeIn.start()
+            else if (!text.contains("hey jarvis", ignoreCase = true)) listenForWakeWord()
+        }
 
         if (Providers.voiceReady(this)) {
             Providers.speak(this, Spoken.text(text), { finishedSpeaking(id) }) {
@@ -603,6 +621,7 @@ class WakeWordService : Service() {
         sendStatus(STATE_LISTENING, "Listening…")
         voskSession = CloudSpeech.start(
             this,
+            if (followingUp) VoiceFlow.FOLLOW_UP_WAIT else VoiceFlow.FIRST_WAIT,
             { message -> if (!destroyed && talking) sendStatus(STATE_LISTENING, message) },
             { words ->
                 if (!destroyed && talking) {
@@ -778,6 +797,7 @@ class WakeWordService : Service() {
         if (destroyed || !talking) return
 
         recognitionRetry++
+        count("retries")
 
         if (recognitionRetry >= 5) {
             recognitionRetry = 0
@@ -894,6 +914,12 @@ class WakeWordService : Service() {
 
 
     private fun missed() {
+        // One short wait for a follow-up, then back to standby
+        if (followingUp) return waitForWakeWord()
+        if (wokeByPhrase && misses == 0) {
+            count("false_wakes")
+            wokeByPhrase = false
+        }
         misses++
 
         if (misses < 7) {
@@ -908,6 +934,12 @@ class WakeWordService : Service() {
     private fun heard(words: String) {
         if (destroyed) return
         if (Spoken.isEmpty(words)) return missed()
+        if (followingUp) {
+            if (VoiceFlow.endsFollowUp(words)) return waitForWakeWord()
+            count("follow_ups")
+            followingUp = false
+        }
+        wokeByPhrase = false
 
         misses = 0
 
@@ -953,6 +985,7 @@ class WakeWordService : Service() {
         interruptible = true
 
         sendStatus(STATE_THINKING, "Thinking…")
+        val asked = android.os.SystemClock.elapsedRealtime()
 
         Thread {
             val answer = try {
@@ -964,17 +997,35 @@ class WakeWordService : Service() {
             main.post {
                 if (destroyed || question != turn) return@post
 
+                count("answers")
+                count("answer_millis", (android.os.SystemClock.elapsedRealtime() - asked).toInt())
                 note("Answered: ${answer.replace('\n', ' ').take(60)}")
                 sendStatus(STATE_SPEAKING, answer)
 
                 say(answer) {
                     interruptible = false
+                    bargeIn.stop()
                     detector?.stop()
-                    // Do not treat music or camera noise as a follow-up question
-                    waitForWakeWord()
+                    listenForFollowUp()
                 }
             }
         }.start()
+    }
+
+    /** After an answer, listens once without the wake phrase. Not while anything is playing. */
+    private fun listenForFollowUp() {
+        val started = turn
+        main.postDelayed({
+            if (destroyed || !talking || turn != started) return@postDelayed
+            val audio = getSystemService(android.media.AudioManager::class.java)
+            if (!Brain.prefs(this).getBoolean("follow_up", true) || audio.isMusicActive ||
+                PlayerActivity.current != null
+            ) return@postDelayed waitForWakeWord()
+            followingUp = true
+            misses = 0
+            sendStatus(STATE_LISTENING, "Anything else?")
+            listen()
+        }, 400)
     }
 
     override fun onDestroy() {

@@ -25,19 +25,22 @@ object Recall {
             .map { stem(it) }
             .toSet()
 
-    /** [memories] are newest first. Matches come first, then the newest ones fill the rest. */
-    fun pick(message: String, memories: List<String>, ignored: Set<String>, limit: Int): List<String> {
+    /** Only the memories that share words with the message, best first. */
+    fun matches(message: String, memories: List<String>, ignored: Set<String>, limit: Int): List<String> {
         val wanted = words(message, ignored)
         val sets = memories.map { words(it, ignored) }
         val weight = wanted.associateWith { word ->
             ln(1.0 + memories.size.toDouble() / (1 + sets.count { word in it }))
         }
-        val matches = memories.indices
+        return memories.indices
             .map { i -> i to wanted.sumOf { if (it in sets[i]) weight.getValue(it) else 0.0 } }
             .filter { it.second > 0.0 }
             .sortedByDescending { it.second }
-            .take(limit / 2)
+            .take(limit)
             .map { memories[it.first] }
-        return (matches + memories).distinct().take(limit)
     }
+
+    /** [memories] are newest first. Matches come first, then the newest ones fill the rest. */
+    fun pick(message: String, memories: List<String>, ignored: Set<String>, limit: Int): List<String> =
+        (matches(message, memories, ignored, limit / 2) + memories).distinct().take(limit)
 }

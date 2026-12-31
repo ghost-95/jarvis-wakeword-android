@@ -63,14 +63,14 @@ object JarvisRecall {
         val phrase = query.trim().lowercase().take(160)
 
         val memories = runCatching {
-            Memory.get(context).relevant(query, 40)
+            Memory.get(context).fit(context, query)
         }.getOrDefault(emptyList())
 
         val archive = runCatching {
             JarvisArchive.search(context, terms.joinToString(" "), 8000)
         }.getOrDefault("")
 
-        val rankedMemories = ranked(memories, terms, phrase, 12)
+        val rankedMemories = memories
 
         val archiveEntries = archive
             .lineSequence()

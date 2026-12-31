@@ -335,6 +335,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             ).containsMatchIn(message)
             // Holdings are handled before other commands, so nothing else acts on the same words
             val lesson = if (file == null) Teaching.handle(context, message) ?: ProjectNotes.handle(context, message)
+                    ?: MemoryCommands.handle(context, message)
                 else null
             val portfolio = lesson ?: if (file == null) Portfolios.handle(context, message)
                 else Portfolios.import(context, message, file)
@@ -402,6 +403,18 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     use("DEVICE")
                     context.getSharedPreferences("voice", Context.MODE_PRIVATE).getString("log", "")
                         .orEmpty().ifEmpty { "The voice service has not recorded anything yet." }
+                }
+                file == null && spoken in listOf("voice stats", "show voice stats") -> {
+                    use("DEVICE")
+                    val voice = context.getSharedPreferences("voice", Context.MODE_PRIVATE)
+                    VoiceFlow.report { voice.getInt("stat_$it", 0) }
+                }
+                file == null && spoken in listOf("follow up on", "follow up off", "follow-up on", "follow-up off") -> {
+                    use("DEVICE")
+                    val on = spoken.endsWith("on")
+                    prefs(context).edit().putBoolean("follow_up", on).apply()
+                    if (on) "After an answer I will listen for your next question."
+                    else "After an answer I will wait for Hey JARVIS."
                 }
                 file == null && spoken in listOf("router status", "show router", "which model did you use") -> {
                     use("DEVICE")
