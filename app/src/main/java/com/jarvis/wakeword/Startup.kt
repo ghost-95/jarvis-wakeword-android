@@ -35,7 +35,7 @@ object Startup {
     private fun granted(context: Context, permission: String) =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun key(context: Context, name: String) = !Brain.prefs(context).getString(name, "").isNullOrBlank()
+    private fun key(context: Context, name: String) = Keys.has(context, name)
 
     fun online(context: Context): Boolean = runCatching {
         val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -45,7 +45,7 @@ object Startup {
 
     /** Asks Google whether the Gemini key is accepted. Uses no chat quota. */
     private fun gemini(context: Context): Check {
-        val value = Brain.prefs(context).getString("gemini", "").orEmpty().trim()
+        val value = Keys.get(context, "gemini").trim()
         if (value.isEmpty()) return Check("Gemini brain", DOWN, "no key saved")
         return runCatching {
             val connection = URL("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")

@@ -4,7 +4,7 @@ import android.content.Context
 import android.speech.tts.TextToSpeech
 import java.util.Locale
 
-/** The single backup voice from the phone, for when Fish Audio cannot be reached. */
+/** The phone's voice, used when Fish Audio is not. Each agent has its own tone. */
 object Voices {
 
     fun apply(context: Context, tts: TextToSpeech?) {
@@ -14,12 +14,15 @@ object Voices {
             val installed = tts.voices.orEmpty().filter {
                 TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features
             }
-            val voice = listOf("en-gb-x-rjs-local", "en-gb-x-gbd-local", "en-gb-x-gbb-local")
-                .firstNotNullOfOrNull { name -> installed.firstOrNull { it.name == name } }
-            if (voice != null) tts.voice = voice else tts.language = Locale.UK
+            val tone = Style.tone(Brain.agent.name)
+            val preferred = listOf("en-gb-x-rjs-local", "en-gb-x-gbd-local", "en-gb-x-gbb-local",
+                "en-us-x-iom-local", "en-in-x-ene-local")
+                .mapNotNull { name -> installed.firstOrNull { it.name == name } }
+            if (preferred.isNotEmpty()) tts.voice = preferred[tone.voice % preferred.size]
+            else tts.language = Locale.UK
             if (Brain.prefs(context).getString("lang", "") == "hindi") tts.language = Locale("hi", "IN")
-            tts.setPitch(0.92f)
-            tts.setSpeechRate(1.0f)
+            tts.setPitch(tone.pitch)
+            tts.setSpeechRate(tone.rate)
         }
     }
 }

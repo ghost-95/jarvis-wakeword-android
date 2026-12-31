@@ -39,6 +39,17 @@ object JarvisStorageGuardian {
                 )
                 it.newLine()
             }
+
+            // Keep the review file bounded without touching permanent memories.
+            if (file.length() > 256L * 1024L) {
+                val tail = file.readLines().takeLast(100)
+                val temp = File(file.parentFile, "review.part")
+                temp.writeText(tail.joinToString("\\n", postfix = "\\n"))
+                if (!temp.renameTo(file)) {
+                    file.writeText(tail.joinToString("\\n", postfix = "\\n"))
+                    temp.delete()
+                }
+            }
         }
     }
 
@@ -70,8 +81,9 @@ object JarvisStorageGuardian {
         queue.put(
             JSONObject()
                 .put("type", type)
-                .put("content", content.take(12000))
+                .put("content", content.take(3000))
         )
+        while (queue.length() > 20) queue.remove(0)
         prefs.edit().putString(PENDING, queue.toString()).apply()
     }
 

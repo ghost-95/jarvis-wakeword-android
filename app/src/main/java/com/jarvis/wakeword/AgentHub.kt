@@ -38,7 +38,7 @@ class Agent(
 object Agents {
 
     private fun saved(context: Context, key: String) =
-        !Brain.prefs(context).getString(key, "").isNullOrBlank()
+        Keys.has(context, key)
 
     val all = listOf(
         Agent("CORE", "Diagnostics", Color.rgb(60, 220, 230), "run diagnostics",

@@ -240,8 +240,10 @@ class UniversalSearchFivePhase(private val context: Context) {
         freshnessDay: Boolean,
         wide: Boolean = false
     ): JSONObject {
-        val isFresh = !wide && category == Category.SPORTS || category == Category.NEWS || category == Category.COMMODITY ||
-            !wide && wantsNow(query)
+        val isFresh = !wide && (
+            category == Category.SPORTS || category == Category.NEWS ||
+                category == Category.COMMODITY || wantsNow(query)
+        )
         val request = JSONObject().apply {
             put("api_key", tavilyApiKey)
             put("query", query)

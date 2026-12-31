@@ -44,7 +44,7 @@ object ApiManager {
         if (provider.name == "Vosk Offline") return true
 
         provider.preferenceName?.let { name ->
-            return !Brain.prefs(context).getString(name, "").isNullOrBlank()
+            return Keys.has(context, name)
         }
 
         if (provider.keyNames.isEmpty()) return false
@@ -103,13 +103,10 @@ object ApiManager {
         selected: String,
         quick: Boolean,
         turns: List<Pair<String, String>>,
+        extra: String = "",
         geminiFallback: () -> String
     ): String {
-        val prefs = Brain.prefs(context)
-        val geminiReady = !prefs.getString("gemini", "").isNullOrBlank()
-        val groqReady = Providers.groqReady(context)
-        val openRouterReady = Providers.brainReady(context)
-
+        val ready = Keys.ready(context)
         val prompt = turns.lastOrNull()?.second.orEmpty().lowercase()
         val complexTask = !quick && (
             prompt.length > 600 ||
@@ -119,28 +116,8 @@ object ApiManager {
                 "step by step|solve)\\b"
             ).containsMatchIn(prompt)
         )
-
-        val automaticOrder = when {
-            quick -> listOf("groq", "gemini", "openrouter")
-            complexTask -> listOf("openrouter", "gemini", "groq")
-            else -> listOf("gemini", "groq", "openrouter")
-        }
-
-        val requestedOrder = when (selected) {
-            "gemini" -> listOf("gemini", "groq", "openrouter")
-            "groq" -> listOf("groq", "gemini", "openrouter")
-            "openrouter" -> listOf("openrouter", "gemini", "groq")
-            else -> automaticOrder
-        }
-
-        val available = requestedOrder.distinct().filter { provider ->
-            when (provider) {
-                "gemini" -> geminiReady
-                "groq" -> groqReady
-                "openrouter" -> openRouterReady
-                else -> false
-            }
-        }
+        Routing.problem(selected, ready)?.let { return it }
+        val available = Routing.order(selected, quick, complexTask, ready)
 
         val failures = mutableListOf<String>()
 
@@ -150,12 +127,12 @@ object ApiManager {
                     "gemini" -> geminiFallback()
                     "groq" -> Providers.groqChat(
                         context,
-                        "You are JARVIS. Be accurate, helpful and concise.",
+                        "You are JARVIS. Be accurate, helpful and concise." + extra,
                         turns
                     )
                     "openrouter" -> Providers.chat(
                         context,
-                        "You are JARVIS. Be accurate, helpful and concise.",
+                        "You are JARVIS. Be accurate, helpful and concise." + extra,
                         turns
                     )
                     else -> continue
@@ -168,11 +145,8 @@ object ApiManager {
             }
         }
 
-        // Preserve the existing Gemini error message when no provider is configured.
-        if (available.isEmpty()) return geminiFallback()
-
         throw IllegalStateException(
-            "All configured AI providers failed. " +
+            "The AI service failed. " +
             failures.joinToString(" | ").take(350)
         )
     }

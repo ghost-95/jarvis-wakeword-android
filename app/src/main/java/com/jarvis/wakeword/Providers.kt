@@ -37,11 +37,11 @@ object Vault {
         }.generateKey()
     }
 
-    fun put(context: Context, name: String, value: String) {
-        if (value.isBlank()) return store(context).edit().remove(name).apply()
+    fun put(context: Context, name: String, value: String): Boolean {
+        if (value.isBlank()) return store(context).edit().remove(name).commit()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secret()) }
         val sealed = cipher.iv + cipher.doFinal(value.trim().toByteArray())
-        store(context).edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        return store(context).edit().putString(name, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
     }
 
     fun get(context: Context, name: String): String = runCatching {
@@ -114,7 +114,8 @@ object Providers {
         check(key.isNotBlank()) { "Fish Audio API key is missing." }
 
         val model = Vault.get(context, "fish_model").ifBlank { "s3-pro" }
-        val voice = Vault.get(context, "fish_voice").trim()
+        val voice = Brain.prefs(context).getString("fish_voice_${Brain.agent.name}", "").orEmpty()
+            .ifBlank { Vault.get(context, "fish_voice") }.trim()
 
         val body = JSONObject()
             .put("text", text.take(3000))
@@ -459,6 +460,10 @@ object Providers {
     /** A real request to the service, so PASS means the key works. */
     fun test(context: Context, which: String): String = runCatching {
         when (which) {
+            "keys" -> "Gemini: " +
+                (if (Keys.has(context, "gemini")) "saved" else "missing") +
+                "\\nTavily: " +
+                (if (Keys.has(context, "tavily")) "saved" else "missing")
             "whisper" -> if (Vault.get(context, "openai").isNotBlank()) {
                 "KEY SAVED: Whisper will be tested during your next voice session."
             } else {

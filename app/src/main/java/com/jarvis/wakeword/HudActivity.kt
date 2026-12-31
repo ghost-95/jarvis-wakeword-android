@@ -56,11 +56,13 @@ class HudActivity : Activity() {
         private val charts = HashMap<String, kotlin.Pair<Long, List<Float>>>()
         private val coins = HashMap<String, kotlin.Pair<Long, List<String>>>()
         private val stocks = HashMap<String, kotlin.Pair<Long, List<String>>>()
+        private val holdings = HashMap<String, kotlin.Pair<Long, List<String>>>()
         private var insight = ""
         private var seen = ""
     }
 
     private lateinit var root: FrameLayout
+    private var scene: SceneView? = null
     private var checking = false
     private val loading = HashSet<String>()
     private val failures = HashMap<String, String>()
@@ -321,6 +323,11 @@ class HudActivity : Activity() {
         else registerReceiver(voice, filter)
         if (tab == "VISION") feed?.start()
         main.post(refresh)
+        if (!checking && report != null &&
+            Brain.prefs(this).getBoolean("auto_listen", true) &&
+            !Guardian.running &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) talk(WakeWordService.ACTION_STANDBY)
         // A fresh system check and greeting on opening, and again after ten minutes away
         if (!checking && (report == null || SystemClock.elapsedRealtime() - bootedAt > 600_000)) boot()
     }
@@ -436,13 +443,30 @@ class HudActivity : Activity() {
     private val k by lazy { contentWidth / 490f }
     private fun u(v: Number) = (v.toFloat() * k).toInt()
     private fun argb(value: String) = Ui.color(value)
+    private val fontScale by lazy { Brain.prefs(this).getFloat("font_scale", 1f) }
+    private val fontFamily by lazy { Brain.prefs(this).getString("font_family", "sans-serif").orEmpty() }
+
+    private fun choose(title: String, names: List<String>, pick: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setItems(names.toTypedArray()) { _, at -> pick(at) }.show()
+    }
+
+    private fun agentVoices() = choose("Fish Audio voice for…", Agents.all.map { it.name }) { at ->
+        val key = "fish_voice_${Agents.all[at].name}"
+        val box = EditText(this).apply {
+            hint = "Voice ID (blank = main voice)"
+            setText(Brain.prefs(this@HudActivity).getString(key, ""))
+        }
+        AlertDialog.Builder(this).setTitle(Agents.all[at].name).setView(box).setPositiveButton("Save") { _, _ ->
+            Brain.prefs(this).edit().putString(key, box.text.toString().trim()).apply()
+        }.setNegativeButton("Cancel", null).show()
+    }
 
     private fun text(value: String, size: Float = 14f, color: String = Ui.TEXT, bold: Boolean = false) =
         TextView(this).apply {
             text = value
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, size * k * fontScale)
             setTextColor(argb(color))
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            typeface = Typeface.create(fontFamily, if (bold) Typeface.BOLD else Typeface.NORMAL)
         }
 
     private fun shape(fill: String, border: String, radius: Number = 12, width: Float = 1.2f) =
@@ -510,7 +534,8 @@ class HudActivity : Activity() {
     private fun field(hintText: String) = EditText(this).apply {
         hint = hintText
         setSingleLine(true)
-        setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * k)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, 16f * k * fontScale)
+        typeface = Typeface.create(fontFamily, Typeface.NORMAL)
         setTextColor(argb(Ui.TEXT))
         setHintTextColor(argb(Ui.MUTED))
         background = null
@@ -653,6 +678,7 @@ class HudActivity : Activity() {
         }
         root = FrameLayout(this).apply {
             setBackgroundColor(argb(Ui.BG))
+            addView(SceneView(context).also { scene = it }, FrameLayout.LayoutParams(-1, -1))
             addView(screenView, FrameLayout.LayoutParams(
                 if (resources.displayMetrics.widthPixels > contentWidth) contentWidth else -1, -1, Gravity.CENTER_HORIZONTAL))
         }
@@ -730,6 +756,7 @@ class HudActivity : Activity() {
 
     private fun render() {
         shown = signature()
+        scene?.refresh()
         val y = scroll.scrollY
         (capture.parent as? ViewGroup)?.removeView(capture)
         (feed?.parent as? ViewGroup)?.removeView(feed)
@@ -987,7 +1014,7 @@ class HudActivity : Activity() {
         hero.addView(column(
             text("WATCHLIST: ${watched.size} STOCK(S)", 14f, Ui.TEXT, true),
             text(prices?.firstOrNull() ?: "Loading…", 11.5f, Ui.GREEN),
-            text("PORTFOLIO: NOT LINKED", 11.5f, Ui.MUTED)
+            text("PORTFOLIO: ${Portfolios.all(this).size} HOLDING(S)", 11.5f, Ui.MUTED)
         ).apply { gravity = Gravity.CENTER; for (i in 0 until childCount) (getChildAt(i) as TextView).gravity = Gravity.CENTER },
             FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         add(hero, 6, 0, u(260))
@@ -1014,6 +1041,16 @@ class HudActivity : Activity() {
             }
         }.toTypedArray(), gap = 4))
         add(market)
+
+        val owned = panel("Portfolio")
+        val saved = Brain.prefs(this).getString("portfolio", "").orEmpty()
+        val value = feed("portfolio$saved", holdings, 300_000) { listOf(Portfolios.summary(applicationContext)) }
+        owned.addView(text(value?.firstOrNull() ?: failures["portfolio$saved"] ?: "Loading…", 13f))
+        owned.addView(buttons(button("Add holding") { fill("add ") }, button("Import CSV") {
+            fill("import portfolio")
+            addMenu()
+        }).apply { setPadding(0, u(10), 0, 0) })
+        add(owned)
 
         val flow = panel("Resource Flow & Budget")
         val spending = runCatching { Skills.handle(this, "my budget")?.second }.getOrNull()
@@ -1348,7 +1385,7 @@ class HudActivity : Activity() {
                 prefs.edit().putString(key, box.text.toString().trim()).apply(); render()
             }.setNegativeButton("Cancel", null).show()
         }
-        fun saved(key: String) = if (prefs.getString(key, "").isNullOrBlank()) "missing" else "saved"
+        fun saved(key: String) = if (Keys.has(this, key)) "saved" else "missing"
         val routing = section("Model Routing Configuration")
         routing.line("Primary Reasoning Engine", strong, null) { model("Strong model", "smart_model", strong) }
         routing.line("Fallback Model", fast, null) { model("Fast model", "model", fast) }
@@ -1360,6 +1397,29 @@ class HudActivity : Activity() {
             val on = prefs.getBoolean(key, fallback)
             line(name, if (on) "ON" else "OFF", on) { prefs.edit().putBoolean(key, !on).apply(); render() }
         }
+        val look = section("Look and Voices")
+        val family = Style.FONTS.firstOrNull { it.second == fontFamily }?.first ?: "Standard"
+        val sizeName = Style.SIZES.firstOrNull { it.second == fontScale }?.first ?: "Normal"
+        look.line("Font", family, null) {
+            choose("Font", Style.FONTS.map { it.first }) {
+                prefs.edit().putString("font_family", Style.FONTS[it].second).apply()
+                recreate()
+            }
+        }
+        look.line("Text size", sizeName, null) {
+            choose("Text size", Style.SIZES.map { it.first }) {
+                prefs.edit().putFloat("font_scale", Style.SIZES[it].second).apply()
+                recreate()
+            }
+        }
+        val live = prefs.getBoolean("live_scene", true)
+        look.line("Live sky and weather", if (live) "on" else "off", live) {
+            prefs.edit().putBoolean("live_scene", !live).apply()
+            render()
+        }
+        look.line("Agent voices", "choose", null) { agentVoices() }
+        add(look)
+
         val agents = section("Autonomous Agent Permissions & Risk Gate")
         val auto = Autopilot.on(this)
         agents.line("Autopilot Mode", if (auto) "ON" else "OFF", auto) { Autopilot.set(this, !auto); render() }
@@ -1438,7 +1498,7 @@ class HudActivity : Activity() {
 
     /** Wait for "Hey JARVIS" once the greeting is over. */
     private fun standby() {
-        if (visible && Brain.prefs(this).getBoolean("auto_listen", true) &&
+        if (Brain.prefs(this).getBoolean("auto_listen", true) &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ) talk(WakeWordService.ACTION_STANDBY)
     }
@@ -1468,6 +1528,9 @@ class HudActivity : Activity() {
                 greeting = words
                 bootedAt = SystemClock.elapsedRealtime()
                 render()
+                if (Brain.prefs(this).getBoolean("auto_listen", true) &&
+                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                ) talk(WakeWordService.ACTION_STANDBY)
                 speak(words) { standby() }
                 askPermissions()
             }

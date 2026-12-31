@@ -38,7 +38,7 @@ class KeysActivity : Activity() {
             fields.forEach { (name, label) ->
                 val secret = !name.endsWith("_voice") && !name.endsWith("_model") && !name.endsWith("_repo")
                 val box = EditText(this).apply {
-                    hint = if (Vault.has(context, name)) "$label: saved (type to replace)" else label
+                    hint = if (Keys.has(context, name)) "$label: saved (type to replace)" else label
                     setSingleLine(true)
                     textSize = 14f
                     inputType = InputType.TYPE_CLASS_TEXT or
@@ -55,7 +55,7 @@ class KeysActivity : Activity() {
             page.addView(HudDesign.row(this,
                 HudDesign.action(this, "Test", HudDesign.GREEN) { check(test) },
                 HudDesign.action(this, "Remove", HudDesign.RED) {
-                    fields.forEach { Vault.put(this, it.first, "") }
+                    fields.forEach { Keys.set(this, it.first, "") }
                     render()
                 }
             ))
@@ -66,6 +66,14 @@ class KeysActivity : Activity() {
 
         section("Brain: Groq", "console.groq.com → API Keys. Default model: openai/gpt-oss-20b.",
             "groq", "groq" to "Groq API key", "groq_model" to "Model (blank = openai/gpt-oss-20b)")
+
+        section("Core AI: Gemini",
+            "Google AI Studio → API keys. Used for Gemini chat and file analysis.",
+            "keys", "gemini" to "Gemini API key")
+
+        section("Web search: Tavily",
+            "app.tavily.com → API key. Used for web research.",
+            "keys", "tavily" to "Tavily API key")
 
         section("Voice: Fish Audio",
             "fish.audio → API Keys. Recommended model: s3-pro. Speech uses API credit. Android TTS remains the automatic fallback.",
@@ -126,7 +134,7 @@ class KeysActivity : Activity() {
 
     private fun save() = boxes.forEach { (name, box) ->
         val value = box.text.toString().trim()
-        if (value.isNotEmpty()) Vault.put(this, name, value)
+        if (value.isNotEmpty()) Keys.set(this, name, value)
     }
 
     private fun check(which: String) {
