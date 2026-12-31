@@ -414,7 +414,10 @@ class HudActivity : Activity() {
         render()
         Thread {
             val began = SystemClock.elapsedRealtime()
-            val answer = try { work() } catch (e: Exception) { "Something went wrong: ${e.message}" }
+            val answer = try { work() } catch (e: Exception) {
+                FaultLog.add(applicationContext, "The screen", e.message)
+                "Something went wrong: ${e.message}"
+            }
             main.post {
                 busy = false
                 latency = SystemClock.elapsedRealtime() - began
@@ -611,6 +614,7 @@ class HudActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         Brain.load(this)
+        Missions.wake(this)
         tab = state?.getString("tab") ?: "HOME"
         window.statusBarColor = argb(Ui.BG)
         window.navigationBarColor = argb("#0E1826")

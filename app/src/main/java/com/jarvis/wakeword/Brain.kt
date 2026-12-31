@@ -225,6 +225,7 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
         } catch (e: IOException) {
             "I could not reach the server, so the files were not analysed. Please attach them again."
         } catch (e: Exception) {
+            FaultLog.add(context, "File analysis", e.message)
             "The files were not analysed. ${e.message}"
         }
         history.add(Triple("user", question, ""))
@@ -336,8 +337,9 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             // Holdings are handled before other commands, so nothing else acts on the same words
             val lesson = if (file == null) Teaching.handle(context, message) ?: ProjectNotes.handle(context, message)
                     ?: MemoryCommands.handle(context, message)
+                    ?: Care.handle(context, message)
                     ?: ToolKit.handle(context, message)
-                else null
+                else Library.handle(context, message, file)
             val portfolio = lesson ?: if (file == null) Portfolios.handle(context, message)
                 else Portfolios.import(context, message, file)
             var scoreLinks = ""
@@ -588,7 +590,9 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     gemini(context, specialist.prompt + message).by(specialist.name)
                 waiting.isNotEmpty() && plain in listOf("yes", "yes delete", "haan", "confirm") -> {
                     use("MEMORY")
-                    "Deleted ${Memory.get(context).delete(waiting)} memories."
+                    val gone = Memory.get(context).delete(waiting)
+                    ActionLog.add(context, "Deleted $gone memories after you said yes")
+                    "Deleted $gone memories."
                 }
                 tooLate && plain in listOf("yes", "yes delete", "haan", "confirm") ->
                     "That request timed out, so nothing was deleted. Please ask me again."
@@ -748,8 +752,10 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
                     }
             }
         } catch (e: IOException) {
+            FaultLog.add(context, "A request", "could not reach server: ${e.message}")
             "I could not reach the server. Please check your internet connection."
         } catch (e: Exception) {
+            FaultLog.add(context, "A request", e.message)
             "Something went wrong. ${e.message}"
         }
         val tidy = tidy(answer)

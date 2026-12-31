@@ -35,13 +35,13 @@ object JarvisKnowledge {
         if (terms.isEmpty()) return ""
 
         val folder = File(context.filesDir, "jarvis_file_vault")
-        val files = folder.listFiles()
-            ?.filter {
+        // Documents the user saved come first, then recent attachments
+        val files = (Library.files(context) + folder.listFiles().orEmpty())
+            .filter {
                 it.isFile &&
                 it.length() > 0L &&
                 JarvisFileVault.isText("application/octet-stream", it.name)
             }
-            ?: return ""
 
         data class Passage(
             val name: String,

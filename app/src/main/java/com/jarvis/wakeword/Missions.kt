@@ -280,6 +280,7 @@ object Missions {
             it.put("status", "COMPLETED")
             log(it, "You approved sharing")
         }
+        ActionLog.add(context, "You approved sharing the report of mission $id")
         return shown
     }
 
@@ -290,6 +291,11 @@ object Missions {
 
     private fun waiting(context: Context) = all(context).firstOrNull {
         !it.optBoolean("paused") && it.optString("status") in listOf("PENDING", "PLANNING", "RUNNING")
+    }
+
+    /** Picks up unfinished work after the app was closed. Paused and approval steps stay waiting. */
+    fun wake(context: Context) {
+        if (waiting(context) != null) start(context)
     }
 
     fun start(context: Context) {
@@ -524,6 +530,7 @@ object Missions {
             finish(context, id, goal)
         } catch (e: Exception) {
             progress(context, id) {
+                FaultLog.add(context, "Mission $id", e.message)
                 it.put("status", "FAILED").put("error", e.message ?: "unknown error")
                 log(it, "Failed: ${e.message}")
                 event(it, "MISSION_FAILED", e.message ?: "Unknown mission error")

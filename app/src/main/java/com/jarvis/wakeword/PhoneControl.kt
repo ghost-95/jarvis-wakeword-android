@@ -246,7 +246,13 @@ object PhoneControl {
             }
             Kind.AGENDA -> agenda(context, wanted.time)
         }
-    }.getOrElse { "That did not work: ${it.message ?: it.javaClass.simpleName}" }
+    }.getOrElse {
+        FaultLog.add(context, "A phone action", it.message)
+        "That did not work: ${it.message ?: it.javaClass.simpleName}"
+    }.also { result ->
+        val who = wanted.person?.name?.let { " to $it" }.orEmpty()
+        if (wanted.kind != Kind.AGENDA) ActionLog.add(context, "${wanted.kind}$who, after you said yes: $result")
+    }
 
     private fun text(context: Context, wanted: Request): String {
         val person = wanted.person!!
