@@ -64,7 +64,7 @@ object AgentPages {
         val answers = count("answers")
         val delay = if (answers == 0) "—" else "${count("answer_millis") / answers / 100 / 10.0}s"
         val log = voice.getString("log", "").orEmpty().lines().filter { it.isNotBlank() }
-        return Page("FRIDAY", "Voice, conversation & hearing", "#D58CFF", R.drawable.orb_friday,
+        return Page("FRIDAY", "Voice, conversation & hearing", "#D58CFF", R.drawable.hero_friday,
             "Operational Focus",
             listOf("STATUS" to if (Guardian.running) "LISTENING" else "OFF", "WAKE-UPS" to "${count("wakes")}",
                 "ANSWER DELAY" to delay),
@@ -82,7 +82,7 @@ object AgentPages {
         val searches = list(context, "research_log")
         val recent = (0 until minOf(searches.length(), 3)).mapNotNull { searches.optJSONObject(it) }
         val pages = recent.firstOrNull()?.optJSONArray("links")?.length() ?: 0
-        return Page("XAVIER", "Research, search & reasoning", "#6FC3FF", R.drawable.orb_xavier,
+        return Page("XAVIER", "Research, search & reasoning", "#6FC3FF", R.drawable.hero_xavier,
             "Intelligence Focus",
             listOf("SEARCH KEY" to if (Keys.has(context, "tavily")) "SAVED" else "MISSING",
                 "RECENT SEARCHES" to "${searches.length()}", "LAST SOURCES" to "$pages"),
@@ -97,7 +97,7 @@ object AgentPages {
 
     private fun rocket(context: Context): Page {
         val faults = list(context, "fault_log")
-        return Page("ROCKET", "Coding, automation & repair", "#FF9A4B", R.drawable.orb_rocket,
+        return Page("ROCKET", "Coding, automation & repair", "#FF9A4B", R.drawable.hero_rocket,
             "Specialization",
             listOf("BRAIN KEY" to if (Keys.has(context, "gemini")) "SAVED" else "MISSING",
                 "FAILURES LOGGED" to "${faults.length()}", "MIC" to yes(granted(context, Manifest.permission.RECORD_AUDIO))),
@@ -114,7 +114,7 @@ object AgentPages {
         val waiting = missions.count { it.optString("status") == "WAITING_FOR_APPROVAL" } +
             (if (Missions.needingPermission(context) != null) 1 else 0)
         val done = missions.count { it.optString("status") == "COMPLETED" }
-        return Page("FURY", "Missions, approvals & safety", "#FF6B6B", R.drawable.orb_fury,
+        return Page("FURY", "Missions, approvals & safety", "#FF6B6B", R.drawable.hero_fury,
             "Safety Focus",
             listOf("APPROVALS WAITING" to "$waiting", "MISSIONS DONE" to "$done", "HIGH RISK" to "ALWAYS ASK"),
             listOf("Runs missions and checks the saved files", "Asks before sensitive actions",
@@ -136,7 +136,7 @@ object AgentPages {
             .filter { it.optLong("time") >= now }.sortedBy { it.optLong("time") }
         val clock = java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US)
         val memories = runCatching { Memory.get(context).all().size }.getOrDefault(0)
-        return Page("KAREN", "Personal assistance & scheduling", "#FFC85C", R.drawable.orb_karen,
+        return Page("KAREN", "Personal assistance & scheduling", "#FFC85C", R.drawable.hero_karen,
             "Assist Focus",
             listOf("REMINDERS" to "${next.size}", "MEMORIES" to "$memories", "DOCUMENTS" to "${Library.files(context).size}"),
             listOf("Reminders, calendar and daily brief", "Remembers what you tell it", "Answers from saved documents"),
@@ -150,7 +150,7 @@ object AgentPages {
     private fun strange(context: Context): Page {
         val holdings = Portfolios.all(context)
         val watched = Skills.watched(context).count { it.optString("kind") == "stocks" }
-        return Page("STRANGE", "Financial intelligence", "#B98CFF", R.drawable.orb_strange,
+        return Page("STRANGE", "Financial intelligence", "#B98CFF", R.drawable.hero_strange,
             "Market Focus",
             listOf("HOLDINGS" to "${holdings.size}", "WATCHED STOCKS" to "$watched",
                 "SHARE KEY" to if (Vault.has(context, "finnhub")) "SAVED" else "MISSING"),
@@ -164,7 +164,7 @@ object AgentPages {
 
     private fun vision(context: Context): Page {
         val documents = Library.files(context)
-        return Page("VISION", "Camera, images & knowledge", "#5FE3B0", R.drawable.orb_vision_core,
+        return Page("VISION", "Camera, images & knowledge", "#5FE3B0", R.drawable.hero_vision,
             "Visual Intelligence",
             listOf("CAMERA" to yes(granted(context, Manifest.permission.CAMERA)), "DOCUMENTS" to "${documents.size}",
                 "BRAIN KEY" to if (Keys.has(context, "gemini")) "SAVED" else "MISSING"),

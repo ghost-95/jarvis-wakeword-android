@@ -288,6 +288,9 @@ object Skills {
             .filter { it.optString("day").startsWith(prefix) }.sumOf { it.optLong("amount") }
     }
 
+    /** Spent this month, and the budget (zero when none is set). */
+    fun budgetState(context: Context) = spent(context, day().take(7)) to store(context).getLong("budget", 0)
+
     /** Empty when no budget is set and nothing was asked about it. */
     fun warning(context: Context): String {
         val limit = store(context).getLong("budget", 0)

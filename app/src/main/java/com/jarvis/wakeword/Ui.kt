@@ -246,8 +246,8 @@ class OrbitView(context: Context, private val working: String, private val tap: 
         val cy = height * 0.48f
         val rx = w * 0.34f
         val ry = w * 0.5f
-        // A slow sway, so the names stay readable
-        val sway = sin(SystemClock.uptimeMillis() / 4000.0) * 4
+        // Clockwise, one turn a minute. Taken from the clock, so a redraw never makes it jump
+        val turned = SystemClock.uptimeMillis() % 60_000L * 360.0 / 60_000.0
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = w * 0.003f
         paint.color = Ui.color(Ui.CYAN)
@@ -269,7 +269,7 @@ class OrbitView(context: Context, private val working: String, private val tap: 
         nodes.forEach { node ->
             paint.color = Ui.color(node.tint)
             paint.alpha = 190
-            val start = (node.angle + sway).toFloat() + 15
+            val start = (node.angle + turned).toFloat() + 15
             c.drawArc(oval, start, 24f, false, paint)
             val end = (start + 24) * PI / 180
             val x = cx + rx * cos(end).toFloat()
@@ -285,7 +285,7 @@ class OrbitView(context: Context, private val working: String, private val tap: 
         }
         image(R.drawable.orb_core, cx, cy, w * .185f)
         nodes.forEach { node ->
-            val a = (node.angle + sway) * PI / 180
+            val a = (node.angle + turned) * PI / 180
             val x = cx + rx * cos(a).toFloat()
             val y = cy + ry * sin(a).toFloat()
             places[node.name] = x to y
@@ -304,7 +304,7 @@ class OrbitView(context: Context, private val working: String, private val tap: 
             paint.color = Ui.color(node.tint)
             c.drawText(badge, x, y - w * .11f, paint)
         }
-        postInvalidateDelayed(80)
+        postInvalidateDelayed(33)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

@@ -812,8 +812,8 @@ class HudActivity : Activity() {
             "AGENTS" -> "SYSTEM $online • 7 SPECIALISTS"
             "TALK" -> if (Brain.prefs(this).getBoolean("hands_free", false)) "HANDSFREE VOICE MODE • CONTINUOUS"
                 else "VOICE & CHAT • ${voiceState.uppercase()}"
-            "FINANCE" -> "FINANCE • STRANGE • MARKETS"
-            "SYSTEM" -> "SYSTEM • DIAGNOSTICS & TELEMETRY"
+            "FINANCE" -> "FINANCE • STRANGE ACTIVE • MARKET INTELLIGENCE"
+            "SYSTEM" -> "SYSTEM • DIAGNOSTICS & HARDWARE TELEMETRY"
             "VISION" -> "VISION • CAMERA & OBJECT RECOGNITION"
             "SPORTS" -> "SPORTS • LIVE SCORES"
             else -> if (tab.startsWith("AGENT:")) "AGENT VIEW • ${tab.removePrefix("AGENT:")} ACTIVE" else "SYSTEM SETTINGS"
@@ -1031,16 +1031,39 @@ class HudActivity : Activity() {
         }
     }
 
-    private fun cells(items: List<kotlin.Pair<String, String>>) = row(*items.map { (label, value) ->
-        column(text(label, 10.5f, Ui.MUTED), text(value, 13f, Ui.TEXT, true))
-    }.toTypedArray(), gap = 8)
+    /** A full-width picture from the design. */
+    private fun banner(art: Int, height: Int) = orb(art, height, false, 2).also {
+        (it.layoutParams as LinearLayout.LayoutParams).apply { marginStart = 0; marginEnd = 0 }
+    }
+
+    /** Labelled values side by side, with a line between them. */
+    private fun cells(items: List<kotlin.Pair<String, String>>) = LinearLayout(this).apply {
+        items.forEachIndexed { i, (label, value) ->
+            if (i > 0) addView(View(context).apply { setBackgroundColor(argb(Ui.EDGE)) },
+                LinearLayout.LayoutParams(maxOf(1, u(1)), -1).apply { marginStart = u(8); marginEnd = u(8) })
+            addView(column(text(label, 10.5f, Ui.MUTED), text(value, 13f, Ui.TEXT, true)),
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+    }
 
     private fun agentPage(name: String) {
         val page = AgentPages.page(this, name)
-        add(text("‹ AGENTS NETWORK", 13f, Ui.CYAN, true).apply { setOnClickListener { open("AGENTS") } }, 10)
-        add(text("AGENTS > ${page.name}", 12f, Ui.MUTED), 2)
-        orb(page.art, 220, top = 4)
-        add(text("${page.name} • SPECIALIST AGENT", 22f, page.tint, true).apply { gravity = Gravity.CENTER }, 0)
+        add(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(column(
+                text("‹ AGENTS NETWORK", 13f, Ui.CYAN, true),
+                text("AGENTS > ${page.name}", 12f, Ui.MUTED)
+            ).apply { setOnClickListener { open("AGENTS") } }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(cells(listOf("CORE" to if (Offline.active(context)) "OFFLINE" else "ONLINE", "LATENCY" to speed())).apply {
+                background = shape(Ui.CARD, Ui.EDGE, 8)
+                setPadding(u(10), u(5), u(10), u(5))
+            }, LinearLayout.LayoutParams(u(170), -2))
+        }, 10)
+        banner(page.art, 196)
+        add(text(page.name, 24f, page.tint, true).apply {
+            gravity = Gravity.CENTER
+            letterSpacing = 0.08f
+        }, 0)
         badge("ROLE: ${page.role.uppercase()}", page.tint)
         fun card(title: String, fill: LinearLayout.() -> Unit) = add(panel(title).apply(fill), 10)
         card("") { addView(cells(page.stats)) }
@@ -1057,7 +1080,7 @@ class HudActivity : Activity() {
             addView(text("${page.name}: ${page.says}", 12.5f, Ui.MUTED).apply { setPadding(0, u(8), 0, 0) })
         }
         card("Metrics & Health") { addView(cells(page.metrics)) }
-        add(buttons(*page.actions.map { (label, action) -> button(label) { act(action) } }.toTypedArray()), 12)
+        add(row(*page.actions.map { (label, action) -> button(label) { act(action) } }.toTypedArray(), gap = 8), 12)
     }
 
     private fun sheet(title: String, vararg items: kotlin.Pair<String, () -> Unit>) {
@@ -1178,7 +1201,6 @@ class HudActivity : Activity() {
     }
 
     private fun finance() {
-        heading("Financial Intelligence", "Managed by Specialist STRANGE • Markets and watchlist")
         val prices = feed("coins", coins, 120_000) {
             val json = JSONObject(get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum" +
                 "&vs_currencies=usd&include_24hr_change=true"))
@@ -1188,16 +1210,13 @@ class HudActivity : Activity() {
             }
         }
         val watched = Skills.watched(this).filter { it.optString("kind") == "stocks" }.map { it.optString("name").uppercase() }
-        val hero = FrameLayout(this)
-        hero.addView(OrbImage(this, R.drawable.orb_finance, false).also { this.hero = it }, FrameLayout.LayoutParams(-1, -1))
-        hero.addView(column(
-            text("WATCHLIST: ${watched.size} STOCK(S)", 14f, Ui.TEXT, true),
-            text(prices?.firstOrNull() ?: "Loading…", 11.5f, Ui.GREEN),
-            text("PORTFOLIO: ${Portfolios.all(this).size} HOLDING(S)", 11.5f, Ui.MUTED)
-        ).apply { gravity = Gravity.CENTER; for (i in 0 until childCount) (getChildAt(i) as TextView).gravity = Gravity.CENTER },
-            FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-        add(hero, 6, 0, u(260))
+        banner(R.drawable.hero_finance, 245)
         badge("STRANGE CORE: LIVE MARKET FEED", Ui.AMBER)
+        val holdingCount = Portfolios.all(this).size
+        add(panel().apply {
+            addView(cells(listOf("PORTFOLIO" to "$holdingCount holding(s)", "WATCHLIST" to "${watched.size} stock(s)")))
+            addView(text(prices?.joinToString("   ") ?: "Loading prices…", 11.5f, Ui.GREEN).apply { setPadding(0, u(8), 0, 0) })
+        }, 10)
 
         val market = panel("Market Trend")
         market.addView(text("BITCOIN • USD • LAST $chartDays DAY(S)", 11.5f, Ui.MUTED))
@@ -1232,6 +1251,17 @@ class HudActivity : Activity() {
         add(owned)
 
         val flow = panel("Resource Flow & Budget")
+        val (used, limit) = Skills.budgetState(this)
+        if (limit > 0) flow.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, u(10))
+            addView(Ring(context, (used.toFloat() / limit).coerceAtMost(1f), if (used > limit) Ui.RED else Ui.GREEN),
+                LinearLayout.LayoutParams(u(76), u(76)))
+            addView(column(
+                text("${used * 100 / limit}% of budget used", 15f, Ui.TEXT, true),
+                text("₹$used of ₹$limit this month", 12.5f, Ui.MUTED)
+            ), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(14) })
+        })
         val spending = runCatching { Skills.handle(this, "my budget")?.second }.getOrNull()
         flow.addView(text(spending ?: "No spending recorded yet. Say: spent 200 on food.", 13f))
         flow.addView(buttons(button("Add expense") { fill("spent ") }, button("Track stock") { fill("track stock ") })
@@ -1251,6 +1281,7 @@ class HudActivity : Activity() {
         }
 
         val advice = panel("STRANGE AI Insights")
+        advice.addView(picture(R.drawable.orb_strange), LinearLayout.LayoutParams(u(56), u(56)))
         advice.addView(text(insight.ifEmpty { "Ask for a short, sourced summary of today's markets. It is information, not financial advice." }, 13f, Ui.MUTED))
         advice.addView(buttons(button(if (busy) "Working…" else "Get insight") {
             val wanted = watched.joinToString(", ").ifEmpty { "bitcoin and the Indian stock market" }
@@ -1330,6 +1361,7 @@ class HudActivity : Activity() {
         wake.addView(text("openWakeWord • “Hey JARVIS” • ${if (Guardian.running) "Listening" else "Off"}", 13f, Ui.MUTED))
         val label = text(String.format(Locale.US, "Threshold: %.2f (lower hears more)", threshold), 12f, Ui.TEXT)
         wake.addView(label.apply { setPadding(0, u(8), 0, 0) })
+        wake.addView(SoundWave(this), LinearLayout.LayoutParams(-1, u(40)))
         wake.addView(SeekBar(this).apply {
             max = 40
             progress = (threshold * 100).toInt() - 20
