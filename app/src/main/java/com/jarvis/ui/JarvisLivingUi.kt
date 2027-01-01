@@ -1,22 +1,59 @@
 package com.jarvis.ui
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -27,7 +64,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// --- Theme Colors ---
 private val BgBlack = Color(0xFF000000)
 private val CardBg = Color(0xFF0B1219)
 private val CardBorder = Color(0xFF1A2A3A)
@@ -101,8 +137,6 @@ fun JarvisAppRoot() {
             )
         },
         bottomBar = {
-            // Hide bottom bar during dedicated full-screen hands-free Talk mode if desired,
-            // or keep 5 tabs visible for quick switching:
             if (!showSettings) {
                 JarvisBottomBar(
                     selectedTab = selectedTab,
@@ -191,7 +225,6 @@ fun JarvisBottomBar(selectedTab: JarvisTab, onTabSelected: (JarvisTab) -> Unit) 
     }
 }
 
-// --- Reusable Spinning Arc Reactor / Sphere ---
 @Composable
 fun SpinningCoreOrb(color: Color, size: Dp, strokeWidth: Dp = 3.dp) {
     val infiniteTransition = rememberInfiniteTransition(label = "orb")
@@ -221,7 +254,6 @@ fun SpinningCoreOrb(color: Color, size: Dp, strokeWidth: Dp = 3.dp) {
     }
 }
 
-// --- 1. HOME SCREEN (Weather, Temp, Date on top + Divided Sections below) ---
 @Composable
 fun HomeScreen(onExploreAgents: () -> Unit, onSelectAgent: (AgentSpecialist) -> Unit) {
     LazyColumn(
@@ -230,7 +262,6 @@ fun HomeScreen(onExploreAgents: () -> Unit, onSelectAgent: (AgentSpecialist) -> 
         contentPadding = PaddingValues(bottom = 20.dp)
     ) {
         item {
-            // Upper Weather, Temp, Day & Date Card
             HudCard {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
@@ -289,7 +320,6 @@ fun HomeScreen(onExploreAgents: () -> Unit, onSelectAgent: (AgentSpecialist) -> 
     }
 }
 
-// --- 2. AGENTS NETWORK (7 Smaller Spinning Spherical Agents) ---
 @Composable
 fun AgentsNetworkScreen(onAgentTap: (AgentSpecialist) -> Unit) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -299,13 +329,11 @@ fun AgentsNetworkScreen(onAgentTap: (AgentSpecialist) -> Unit) {
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth().height(360.dp), contentAlignment = Alignment.Center) {
             val radius = 128.dp
-            // Center Master Core
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 SpinningCoreOrb(color = CyanGlow, size = 84.dp, strokeWidth = 3.dp)
                 Spacer(Modifier.height(4.dp))
                 Text("J.A.R.V.I.S.", color = CyanGlow, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            // 7 Orbiting Agents (reduced size, spinning)
             sevenAgents.forEachIndexed { index, agent ->
                 val angleRad = (2.0 * PI * index / sevenAgents.size) - (PI / 2.0)
                 val xOffset = radius * cos(angleRad).toFloat()
@@ -333,7 +361,6 @@ fun AgentsNetworkScreen(onAgentTap: (AgentSpecialist) -> Unit) {
     }
 }
 
-// --- 3. DEDICATED HANDS-FREE TALK SCREEN (Arc Reactor on top + Transcript below) ---
 @Composable
 fun HandsFreeTalkScreen() {
     val sampleTranscript = remember {
@@ -345,7 +372,6 @@ fun HandsFreeTalkScreen() {
         )
     }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        // Upper Half: Spinning Arc Reactor
         Column(
             modifier = Modifier.fillMaxWidth().weight(0.46f),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -357,7 +383,6 @@ fun HandsFreeTalkScreen() {
             Spacer(Modifier.height(12.dp))
             Text("LISTENING & SPEAKING • VOSK LOCAL", color = Color(0xFF00E676), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
-        // Lower Half: Written Chat Transcript
         Text("LIVE CONVERSATION TRANSCRIPT", color = TextSecondary, fontSize = 10.sp, letterSpacing = 1.sp)
         Spacer(Modifier.height(8.dp))
         LazyColumn(
@@ -392,7 +417,6 @@ fun HandsFreeTalkScreen() {
     }
 }
 
-// --- 4. DEDICATED AGENT DETAIL SCREEN ---
 @Composable
 fun AgentDetailScreen(agent: AgentSpecialist, onBack: () -> Unit) {
     LazyColumn(
@@ -435,7 +459,6 @@ fun AgentDetailScreen(agent: AgentSpecialist, onBack: () -> Unit) {
     }
 }
 
-// --- 5. FINANCE, SYSTEM & SETTINGS SCREENS ---
 @Composable
 fun FinanceScreen() {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
