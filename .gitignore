@@ -14,3 +14,12 @@ wakeword-classes.jar
 __pycache__/
 jarvis_*_backup_*/
 models/kokoro/
+
+# Old copies stay on the phone, not on GitHub
+*.backup
+*.backup[-_]*
+*-backup
+*-backup-*
+*.bak
+*.before[-_]*
+*.pre-build-fix
