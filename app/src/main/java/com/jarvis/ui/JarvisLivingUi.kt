@@ -266,7 +266,7 @@ fun HomeScreen(onExploreAgents: () -> Unit, onSelectAgent: (AgentSpecialist) -> 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
                         Text("FRIDAY, JAN 1", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 1.sp)
-                        Text("NEW DELHI • 17:42 IST", color = TextSecondary, fontSize = 11.sp)
+                        Text("NEW DELHI • 19:50 IST", color = TextSecondary, fontSize = 11.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Cloud, contentDescription = "Weather", tint = CyanGlow, modifier = Modifier.size(28.dp))
