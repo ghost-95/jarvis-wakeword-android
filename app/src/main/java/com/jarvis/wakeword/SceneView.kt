@@ -27,7 +27,7 @@ class SceneView(context: Context) : View(context) {
     /** Asks for the weather at most every 20 minutes, only if location is already allowed. */
     fun refresh() {
         invalidate()
-        if (!enabled() || System.currentTimeMillis() - checked < 20 * 60_000L) return
+        if (System.currentTimeMillis() - checked < 20 * 60_000L) return
         checked = System.currentTimeMillis()
         val allowed = context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
@@ -37,14 +37,27 @@ class SceneView(context: Context) : View(context) {
                 val manager = context.getSystemService(LocationManager::class.java)
                 val at = manager.getProviders(true).mapNotNull { manager.getLastKnownLocation(it) }
                     .maxByOrNull { it.time } ?: return@runCatching
-                val address = "https://api.open-meteo.com/v1/forecast?current=weather_code" +
+                val address = "https://api.open-meteo.com/v1/forecast?current=weather_code,temperature_2m,relative_humidity_2m,wind_speed_10m" +
                     "&latitude=${"%.2f".format(java.util.Locale.US, at.latitude)}" +
                     "&longitude=${"%.2f".format(java.util.Locale.US, at.longitude)}"
                 val connection = URL(address).openConnection() as HttpURLConnection
                 connection.connectTimeout = 8000
                 connection.readTimeout = 8000
                 val text = connection.inputStream.bufferedReader().use { it.readText() }
-                code = JSONObject(text).getJSONObject("current").getInt("weather_code")
+                val now = JSONObject(text).getJSONObject("current")
+                code = now.getInt("weather_code")
+                val air = runCatching {
+                    val quality = "https://air-quality-api.open-meteo.com/v1/air-quality?current=us_aqi" +
+                        "&latitude=${"%.2f".format(java.util.Locale.US, at.latitude)}" +
+                        "&longitude=${"%.2f".format(java.util.Locale.US, at.longitude)}"
+                    val asked = URL(quality).openConnection() as HttpURLConnection
+                    asked.connectTimeout = 8000
+                    asked.readTimeout = 8000
+                    JSONObject(asked.inputStream.bufferedReader().use { it.readText() })
+                        .getJSONObject("current").getInt("us_aqi")
+                }.getOrNull()
+                reading = Reading(code, Math.round(now.getDouble("temperature_2m")).toInt(),
+                    now.getInt("relative_humidity_2m"), Math.round(now.getDouble("wind_speed_10m")).toInt(), air)
                 postInvalidate()
             }
         }.start()
@@ -93,7 +106,13 @@ class SceneView(context: Context) : View(context) {
         }
     }
 
+    /** The latest real reading, for the card on Home. */
+    class Reading(val code: Int, val degrees: Int, val humidity: Int, val wind: Int, val air: Int?)
+
     companion object {
+        @Volatile
+        var reading: Reading? = null
+
         @Volatile
         private var code = 0
     }

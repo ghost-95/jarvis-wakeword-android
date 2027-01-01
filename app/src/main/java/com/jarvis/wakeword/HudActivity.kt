@@ -316,7 +316,7 @@ class HudActivity : Activity() {
         }
     }
 
-    private fun signature() = "$tab $busy ${Missions.stamp(this)} ${Brain.log.size} ${Team.pending(this)} " +
+    private fun signature() = "$tab $busy ${SceneView.reading?.degrees} ${Missions.stamp(this)} ${Brain.log.size} ${Team.pending(this)} " +
         "${Autopilot.on(this)} ${Brain.prefs(this).getString("reminders", "")}"
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -367,7 +367,7 @@ class HudActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         @Suppress("DEPRECATION")
-        if (tab == "HOME") super.onBackPressed() else open("HOME")
+        if (tab == "HOME") super.onBackPressed() else open(if (tab.startsWith("AGENT:")) "AGENTS" else "HOME")
     }
 
     /** Older screen names still arrive from voice commands and notifications. */
@@ -379,7 +379,7 @@ class HudActivity : Activity() {
             "MISSIONS" -> return screen(MissionsActivity::class.java)
             "GRAPH" -> return screen(GraphActivity::class.java)
             "HOME", "AGENTS", "TALK", "FINANCE", "SYSTEM", "VISION", "SETTINGS", "SPORTS" -> name
-            else -> "AGENTS"
+            else -> if (name.startsWith("AGENT:")) name else "AGENTS"
         }
         if (next != "VISION") { feed?.stop(); feed = null }
         failures.clear()
@@ -649,7 +649,7 @@ class HudActivity : Activity() {
             isFillViewport = true
         }
 
-        input = field("Message JARVIS…").apply {
+        input = field("Write anything…").apply {
             imeOptions = EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, _, _ -> submit(); true }
         }
@@ -662,33 +662,52 @@ class HudActivity : Activity() {
             setPadding(u(20), u(4), u(20), u(4))
             setOnClickListener { attach(null) }
         }
-        val messageRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = shape(Ui.CARD, "#3A5570", 10)
-            setPadding(u(12), u(11), u(12), u(11))
-            addView(icon("clip", false, 24) { addMenu() })
-            addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(10); marginEnd = u(10) })
-            addView(icon("send", false, 24) { submit() })
+        val plus = text("+", 26f, Ui.CYAN).apply {
+            gravity = Gravity.CENTER
+            background = shape(Ui.CARD, "#3A5570", 24)
+            contentDescription = "Attach"
+            setOnClickListener { addMenu() }
         }
         val mic = FrameLayout(this).apply {
-            background = shape("#123246", Ui.CYAN, 34, 2f)
-            addView(TabIcon(context, "mic", true), FrameLayout.LayoutParams(u(34), u(34), Gravity.CENTER))
-            contentDescription = "Talk"
-            setOnClickListener { talk(WakeWordService.ACTION_TALK) }
+            background = shape("#123246", Ui.CYAN, 22, 2f)
+            contentDescription = "Talk, interrupt or send. Hold to end."
         }
-        val controls = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(button("End Session", Ui.RED, "#2A1620") { talk(WakeWordService.ACTION_STANDBY) })
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(mic, LinearLayout.LayoutParams(u(66), u(66)))
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(button("Interrupt", Ui.AMBER, "#2A2216") {
+        fun face(typed: Boolean) {
+            mic.removeAllViews()
+            mic.addView(TabIcon(this, if (typed) "send" else "mic", true),
+                FrameLayout.LayoutParams(u(24), u(24), Gravity.CENTER))
+        }
+        face(false)
+        mic.setOnClickListener {
+            if (input.text.isNotBlank() || attachments.isNotEmpty()) submit()
+            else if (WakeWordService.conversing) {
                 Providers.stop()
                 talk(WakeWordService.ACTION_INTERRUPT)
-            })
+            } else talk(WakeWordService.ACTION_TALK)
         }
-        talkBar = column(fileChip, messageRow, controls).apply {
-            setPadding(u(20), u(8), u(20), u(8))
+        mic.setOnLongClickListener {
+            Providers.stop()
+            talk(WakeWordService.ACTION_STANDBY)
+            true
+        }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) = face(!s.isNullOrBlank())
+        })
+        val messageRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(plus, LinearLayout.LayoutParams(u(46), u(46)))
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = shape(Ui.CARD, "#3A5570", 26)
+                setPadding(u(18), u(5), u(5), u(5))
+                addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(mic, LinearLayout.LayoutParams(u(42), u(42)))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = u(10) })
+        }
+        talkBar = column(fileChip, messageRow).apply {
+            setPadding(u(16), u(8), u(16), u(10))
         }
         tabs = LinearLayout(this).apply { setBackgroundColor(argb("#0E1826")) }
 
@@ -727,7 +746,7 @@ class HudActivity : Activity() {
     private fun drawTabs() {
         tabs.removeAllViews()
         val selected = if (tab in listOf("HOME", "AGENTS", "TALK", "FINANCE", "SYSTEM")) tab
-            else if (tab == "VISION") "AGENTS" else if (tab == "SETTINGS") "SYSTEM" else "HOME"
+            else if (tab == "VISION" || tab.startsWith("AGENT:")) "AGENTS" else if (tab == "SETTINGS") "SYSTEM" else "HOME"
         listOf("HOME" to "Home", "AGENTS" to "Agents", "TALK" to "Talk", "FINANCE" to "Finance", "SYSTEM" to "System")
             .forEach { (name, label) ->
                 val on = name == selected
@@ -790,15 +809,17 @@ class HudActivity : Activity() {
         val online = if (Offline.active(this)) "OFFLINE" else "ONLINE"
         subtitle.text = when (tab) {
             "HOME" -> "SYSTEM $online • HYBRID CORE"
-            "AGENTS" -> "SYSTEM $online • 6 SPECIALISTS"
-            "TALK" -> "TALK • FRIDAY ACTIVE • ${voiceState.uppercase()}"
+            "AGENTS" -> "SYSTEM $online • 7 SPECIALISTS"
+            "TALK" -> if (Brain.prefs(this).getBoolean("hands_free", false)) "HANDSFREE VOICE MODE • CONTINUOUS"
+                else "VOICE & CHAT • ${voiceState.uppercase()}"
             "FINANCE" -> "FINANCE • STRANGE • MARKETS"
             "SYSTEM" -> "SYSTEM • DIAGNOSTICS & TELEMETRY"
             "VISION" -> "VISION • CAMERA & OBJECT RECOGNITION"
             "SPORTS" -> "SPORTS • LIVE SCORES"
-            else -> "SETTINGS"
+            else -> if (tab.startsWith("AGENT:")) "AGENT VIEW • ${tab.removePrefix("AGENT:")} ACTIVE" else "SYSTEM SETTINGS"
         }
         when (tab) {
+            "HOME" -> pills("LATENCY" to speed(), "HEARING" to hearing(), "AGENTS" to "7")
             "TALK", "FINANCE" -> pills("HEARING" to hearing(), "LATENCY" to speed())
             "SYSTEM" -> pills("VOICE" to if (Offline.active(this)) "PHONE" else "ONLINE")
             else -> pills()
@@ -812,7 +833,7 @@ class HudActivity : Activity() {
             "SYSTEM" -> system()
             "VISION" -> vision()
             "SPORTS" -> sportsScreen()
-            else -> settingsScreen()
+            else -> if (tab.startsWith("AGENT:")) agentPage(tab.removePrefix("AGENT:")) else settingsScreen()
         }
         if (tab != "TALK") scroll.post { scroll.scrollTo(0, y) }
     }
@@ -872,49 +893,171 @@ class HudActivity : Activity() {
     }
 
     private fun home() {
-        orb(R.drawable.orb_home, 280)
+        weatherCard()
+        orb(R.drawable.orb_home, 260, top = 4)
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val part = when (hour) { in 5..11 -> "morning"; in 12..16 -> "afternoon"; else -> "evening" }
-        val name = userName().replaceFirstChar { it.uppercase() }
+        val name = displayName()
         add(text("Good $part${if (name.isEmpty()) "" else ", $name"}.", 28f, Ui.TEXT, true).apply { gravity = Gravity.CENTER }, 0)
-        val problems = report?.problems?.size ?: 0
-        if (problems > 0) add(text("$problems item(s) need attention. Tap to see.", 13f, Ui.AMBER).apply {
+        val problems = report?.problems?.size
+        add(text(if (problems == null) "Checking the system…" else if (problems == 0) "Ready when you are. All checks passed."
+            else "$problems item(s) need attention. Tap to see.", 13.5f, if ((problems ?: 0) > 0) Ui.AMBER else Ui.MUTED).apply {
             gravity = Gravity.CENTER
             setOnClickListener { open("SYSTEM") }
         }, 4)
         waitingForYou()
-
-        val items = mutableListOf<kotlin.Pair<String, String>>()
-        val reminders = runCatching { JSONArray(Brain.prefs(this).getString("reminders", "[]")) }.getOrDefault(JSONArray())
-        val clock = java.text.SimpleDateFormat("h:mm a", Locale.US)
-        for (i in 0 until reminders.length()) {
-            val item = reminders.getJSONObject(i)
-            val time = item.optLong("time")
-            if (sameDay(time) && time >= System.currentTimeMillis()) items.add(item.optString("text") to clock.format(time))
-        }
-        if (items.isNotEmpty()) {
-            val today = panel("Next today")
-            items.take(3).forEach { (words, time) -> today.addView(text("$time   $words", 14f).apply { setPadding(0, u(4), 0, 0) }) }
-            today.setOnClickListener { ask("show reminders") }
-            add(today, 18)
-        }
-
+        overview()
+        network()
+        phoneStatus()
         add(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = shape(Ui.CARD, Ui.EDGE, 14)
+            background = shape(Ui.CARD, Ui.EDGE, 12)
             setPadding(u(15), u(13), u(12), u(13))
             addView(capture, LinearLayout.LayoutParams(0, -2, 1f))
             addView(icon("mic", true, 26) { talk(WakeWordService.ACTION_TALK) })
-        }, 18)
+        }, 12)
+    }
+
+    private fun displayName() = Brain.prefs(this).getString("address", "").orEmpty()
+        .ifBlank { userName().replaceFirstChar { it.uppercase() } }
+
+    private fun weatherCard() {
+        val now = java.util.Date()
+        val reading = SceneView.reading
+        add(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = shape(Ui.CARD, Ui.EDGE, 14)
+            setPadding(u(15), u(12), u(15), u(12))
+            addView(column(
+                text(java.text.SimpleDateFormat("EEEE, MMM d", Locale.US).format(now).uppercase(), 15f, Ui.TEXT, true),
+                text(java.text.SimpleDateFormat("h:mm a", Locale.US).format(now), 12f, Ui.MUTED)
+            ), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(column(
+                text(reading?.let { "${it.degrees}°C • ${Style.weather(it.code).name}" } ?: "WEATHER —", 15f, Ui.TEXT, true),
+                text(reading?.let {
+                    "${it.humidity}% humid • ${it.wind} km/h" + (it.air?.let { air -> " • AQI $air (US)" } ?: "")
+                } ?: "Needs location and internet", 11.5f, Ui.MUTED)
+            ))
+            setOnClickListener {
+                if (reading == null) requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+                else ask("weather")
+            }
+        }, 12)
+    }
+
+    private fun overview() {
+        val reminders = runCatching { JSONArray(Brain.prefs(this).getString("reminders", "[]")) }.getOrDefault(JSONArray())
+        val clock = java.text.SimpleDateFormat("h:mm a", Locale.US)
+        val today = (0 until reminders.length()).mapNotNull { reminders.optJSONObject(it) }
+            .filter { sameDay(it.optLong("time")) && it.optLong("time") >= System.currentTimeMillis() }
+            .sortedBy { it.optLong("time") }
+        val decisions = Team.pending(this).size + Missions.all(this).count { it.optString("status") == "WAITING_FOR_APPROVAL" } +
+            (if (Missions.needingPermission(this) != null) 1 else 0)
+        val box = panel("DAILY OVERVIEW & TASKS")
+        box.addView(text("$decisions decision(s) waiting • ${today.size} reminder(s) left today", 13.5f))
+        box.addView(buttons(button("Daily brief") { ask("brief me") }, button("All reminders") { ask("show reminders") })
+            .apply { setPadding(0, u(9), 0, u(4)) })
+        today.take(3).forEachIndexed { i, item ->
+            box.addView(text("${if (i == 0) "◉" else "○"}  ${item.optString("text")} — ${clock.format(item.optLong("time"))}",
+                13.5f, if (i == 0) Ui.TEXT else Ui.MUTED).apply { setPadding(0, u(6), 0, 0) })
+        }
+        add(box, 12)
+    }
+
+    private fun network() {
+        val box = panel("ACTIVE AGENTS NETWORK")
+        box.addView(row(*AgentPages.names.map { name ->
+            column(
+                picture(AgentPages.art(name)),
+                text(name, 9f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setSingleLine(true) }
+            ).apply {
+                getChildAt(0).layoutParams = LinearLayout.LayoutParams(-1, u(46))
+                setOnClickListener { open("AGENT:$name") }
+            }
+        }.toTypedArray(), gap = 5))
+        box.addView(button("Explore 7 Specialists →", "#B7A7FF", "#221F3D") { open("AGENTS") },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = u(10) })
+        add(box, 12)
+    }
+
+    private fun phoneStatus() {
+        val battery = Autopilot.battery(this)
+        val (memory, _, _) = usedMemory()
+        val store = android.os.StatFs(filesDir.path)
+        val used = (100 - store.availableBytes * 100 / maxOf(1L, store.totalBytes)).toInt()
+        val box = panel("PHONE STATUS")
+        box.addView(row(*listOf(Triple("Battery", battery, Ui.GREEN), Triple("Storage", used, "#5B9BF0"),
+            Triple("Memory", memory, "#F29A4B")).map { (name, value, tint) ->
+            LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Ring(context, value / 100f, tint), LinearLayout.LayoutParams(u(40), u(40)))
+                addView(column(text(name, 11.5f, Ui.MUTED), text("$value%", 16f, Ui.TEXT, true)),
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(8) })
+            }
+        }.toTypedArray(), gap = 8))
+        box.setOnClickListener { open("SYSTEM") }
+        add(box, 12)
     }
 
     // ---------- agents ----------
 
     private fun agents() {
-        heading("Agents Network", "Specialists rotating around J.A.R.V.I.S. central core")
+        heading("Agents Network", "7 specialists around the J.A.R.V.I.S. core • Tap one to open its page")
         add(OrbitView(this, if (busy) "XAVIER" else if (voiceState != WakeWordService.STATE_STANDBY) "FRIDAY" else "") {
-            agentSheet(it)
+            if (it == "JARVIS") agentSheet(it) else open("AGENT:$it")
         }, 14, 6)
+        val problems = report?.problems?.size
+        val box = panel()
+        box.addView(text(if (problems == null) "CHECKING THE SYSTEM…" else if (problems == 0) "ALL SYSTEM CHECKS PASSED"
+            else "$problems ITEM(S) NEED ATTENTION", 14f, Ui.TEXT, true).apply { gravity = Gravity.CENTER })
+        box.addView(text("Tap an agent to open its dashboard", 12f, Ui.MUTED).apply { gravity = Gravity.CENTER })
+        add(box, 8)
+    }
+
+    private fun act(action: String) {
+        val value = action.substringAfter(':')
+        when (action.substringBefore(':')) {
+            "ask" -> ask(value)
+            "fill" -> fill(value)
+            "open" -> open(value)
+            else -> when (value) {
+                "talk" -> talk(WakeWordService.ACTION_TALK)
+                "voicelock" -> voiceLock()
+                "missions" -> screen(MissionsActivity::class.java)
+                "permissions" -> Dialogs.permissions(this)
+                "graph" -> screen(GraphActivity::class.java)
+                "memories" -> memories()
+            }
+        }
+    }
+
+    private fun cells(items: List<kotlin.Pair<String, String>>) = row(*items.map { (label, value) ->
+        column(text(label, 10.5f, Ui.MUTED), text(value, 13f, Ui.TEXT, true))
+    }.toTypedArray(), gap = 8)
+
+    private fun agentPage(name: String) {
+        val page = AgentPages.page(this, name)
+        add(text("‹ AGENTS NETWORK", 13f, Ui.CYAN, true).apply { setOnClickListener { open("AGENTS") } }, 10)
+        add(text("AGENTS > ${page.name}", 12f, Ui.MUTED), 2)
+        orb(page.art, 220, top = 4)
+        add(text("${page.name} • SPECIALIST AGENT", 22f, page.tint, true).apply { gravity = Gravity.CENTER }, 0)
+        badge("ROLE: ${page.role.uppercase()}", page.tint)
+        fun card(title: String, fill: LinearLayout.() -> Unit) = add(panel(title).apply(fill), 10)
+        card("") { addView(cells(page.stats)) }
+        card("Core Capabilities & ${page.focus}") {
+            page.capabilities.forEach { addView(text("•  $it", 13f).apply { setPadding(0, u(3), 0, 0) }) }
+        }
+        card(page.tasksTitle) {
+            page.tasks.forEach { addView(text(it, 13f).apply { setPadding(0, u(4), 0, 0) }) }
+        }
+        card(page.logTitle) {
+            val line = SoundWave(context)
+            if (name == "FRIDAY") wave = line
+            addView(line, LinearLayout.LayoutParams(-1, u(36)))
+            addView(text("${page.name}: ${page.says}", 12.5f, Ui.MUTED).apply { setPadding(0, u(8), 0, 0) })
+        }
+        card("Metrics & Health") { addView(cells(page.metrics)) }
+        add(buttons(*page.actions.map { (label, action) -> button(label) { act(action) } }.toTypedArray()), 12)
     }
 
     private fun sheet(title: String, vararg items: kotlin.Pair<String, () -> Unit>) {
@@ -965,17 +1108,30 @@ class HudActivity : Activity() {
     // ---------- talk ----------
 
     private fun conversation() {
-        orb(R.drawable.orb_talk, 250)
+        add(text("ARC REACTOR CORE", 12f, Ui.CYAN, true).apply { gravity = Gravity.CENTER }, 10)
+        orb(R.drawable.orb_reactor, 260, top = 2)
+        hero?.spin = WakeWordService.conversing
         add(text(if (busy) "THINKING…" else if (voiceState == WakeWordService.STATE_STANDBY) "SAY “HEY JARVIS”"
             else "${voiceState.uppercase()} • FRIDAY", 13f, Ui.CYAN, true).apply { gravity = Gravity.CENTER }, 2)
         val line = SoundWave(this)
         wave = line
         add(line, 6, 0, u(48))
         hero?.busy = busy
+        val free = Brain.prefs(this).getBoolean("hands_free", false)
+        add(text(if (free) "HANDSFREE CONVERSATION ON • tap to turn off" else "Tap here for hands-free conversation",
+            12f, Ui.CYAN, true).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                Brain.prefs(context).edit().putBoolean("hands_free", !free).putBoolean("follow_up", true).apply()
+                if (!free) talk(WakeWordService.ACTION_TALK)
+                render()
+            }
+        }, 4)
         add(text(if (busy) Brain.stage.ifEmpty { "Working on it…" } else voiceText.take(300), 14f, Ui.MUTED)
             .apply { gravity = Gravity.CENTER }, 6)
         waitingForYou()
 
+        add(text("LIVE CONVERSATION TRANSCRIPT", 13f, Ui.MUTED, true), 16)
         val lines = Brain.log.takeLast(30)
         lines.forEach { entry ->
             val mine = entry.startsWith("YOU: ")
@@ -1375,52 +1531,87 @@ class HudActivity : Activity() {
 
 
     private fun settingsScreen() {
-        
         val prefs = Brain.prefs(this)
-        val strong = prefs.getString("smart_model", "gemini-3.8-flash").orEmpty()
-        val fast = prefs.getString("model", "gemini-3.5-flash-lite").orEmpty()
-        val talkOver = prefs.getBoolean("talk_over_v2", false)
-        add(text("BATTERY: ${Autopilot.battery(this)}%  •  FREE: ${Autopilot.freeGb(this)} GB", 10f, "#8FA6BA")
-            .apply { gravity = Gravity.CENTER }, 0)
+        add(text("‹ BACK TO HOME", 14f, Ui.CYAN, true).apply { setOnClickListener { open("HOME") } }, 10, 16)
+        add(text("J.A.R.V.I.S. > SYSTEM SETTINGS", 11.5f, Ui.MUTED), 6, 16)
 
-        fun section(name: String) = column(text(name, 15f, HudDesign.WHITE, true).apply { setPadding(0, 0, 0, u(8)) }).apply {
-            background = shape("#0F1D2C", "#2B465C")
-            setPadding(u(13), u(12), u(13), u(12))
-        }
+        fun line1() = View(this).apply { setBackgroundColor(argb(Ui.EDGE)) }
+        fun section(title: String) = column(
+            text(title, 13.5f, Ui.TEXT, true).apply { setPadding(u(14), u(10), u(14), u(10)) }
+        ).apply { background = shape(Ui.CARD, Ui.EDGE, 12) }
         fun LinearLayout.line(name: String, value: String, on: Boolean?, click: () -> Unit) {
-            addView(View(context).apply { setBackgroundColor(argb("#1F3548")) }, LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
+            addView(line1(), LinearLayout.LayoutParams(-1, maxOf(1, u(1))))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, u(10), 0, u(10))
-                addView(text("$name: [ $value ]", 13.5f), LinearLayout.LayoutParams(0, -2, 1f))
-                if (on != null) addView(FrameLayout(context).apply {
+                setPadding(u(14), u(11), u(14), u(11))
+                addView(text(name, 14f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text(value, 12.5f, Ui.MUTED).apply { gravity = Gravity.END; maxWidth = u(190) },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(8) })
+                if (on == null) addView(text("  ›", 16f, Ui.MUTED))
+                else addView(FrameLayout(context).apply {
                     background = shape(if (on) "#1E6C8C" else "#1B2A3A", if (on) "#6FE0FF" else "#41566A", 11)
                     addView(View(context).apply { this.background = shape(if (on) "#C8F6FF" else "#8AA0B4", "#FFFFFF", 9) },
                         FrameLayout.LayoutParams(u(18), u(18), Gravity.CENTER_VERTICAL or if (on) Gravity.END else Gravity.START)
                             .apply { marginStart = u(2); marginEnd = u(2) })
-                }, LinearLayout.LayoutParams(u(42), u(22)))
+                }, LinearLayout.LayoutParams(u(42), u(22)).apply { marginStart = u(8) })
                 setOnClickListener { click() }
             })
         }
-        fun model(name: String, key: String, value: String) {
+        fun LinearLayout.flag(name: String, key: String, fallback: Boolean, value: String = "") {
+            val on = prefs.getBoolean(key, fallback)
+            line(name, value, on) { prefs.edit().putBoolean(key, !on).apply(); render() }
+        }
+        fun edit(title: String, key: String, value: String) {
             val box = EditText(this).apply { setText(value) }
-            AlertDialog.Builder(this).setTitle(name).setView(box).setPositiveButton("Save") { _, _ ->
+            AlertDialog.Builder(this).setTitle(title).setView(box).setPositiveButton("Save") { _, _ ->
                 prefs.edit().putString(key, box.text.toString().trim()).apply(); render()
             }.setNegativeButton("Cancel", null).show()
         }
-        fun saved(key: String) = if (Keys.has(this, key)) "saved" else "missing"
-        val routing = section("Model Routing Configuration")
-        routing.line("Primary Reasoning Engine", strong, null) { model("Strong model", "smart_model", strong) }
-        routing.line("Fallback Model", fast, null) { model("Fast model", "model", fast) }
-        routing.line("Gemini key ${saved("gemini")} • Tavily key", saved("tavily"), null) { Dialogs.keys(this@HudActivity) { render() } }
-        routing.line("More API keys", "add or test", null) { screen(KeysActivity::class.java) }
-        add(routing, 8)
 
-        fun LinearLayout.flag(name: String, key: String, fallback: Boolean) {
-            val on = prefs.getBoolean(key, fallback)
-            line(name, if (on) "ON" else "OFF", on) { prefs.edit().putBoolean(key, !on).apply(); render() }
+        val name = displayName()
+        val profile = column(
+            text("USER PROFILE: ${name.ifEmpty { "SET YOUR NAME" }.uppercase()}", 16f, Ui.TEXT, true),
+            text(if (SpeakerId.enabled(this)) "Voice lock on" else "Voice lock off", 12.5f, Ui.MUTED)
+        ).apply {
+            background = shape(Ui.CARD, Ui.EDGE, 12)
+            setPadding(u(15), u(13), u(15), u(13))
+            setOnClickListener { edit("What should I call you?", "address", name) }
         }
-        val look = section("Look and Voices")
+        add(profile, 10, 16)
+
+        val auto = Autopilot.on(this)
+        val strong = prefs.getString("smart_model", "gemini-3.8-flash").orEmpty()
+        val fast = prefs.getString("model", "gemini-3.5-flash-lite").orEmpty()
+        val agents = section("AGENT MATRIX CONFIGURATION")
+        agents.line("Autopilot", if (auto) "Running" else "Off", auto) { Autopilot.set(this, !auto); render() }
+        agents.line("Primary reasoning engine", strong, null) { edit("Strong model", "smart_model", strong) }
+        agents.line("Fallback model", fast, null) { edit("Fast model", "model", fast) }
+        agents.line("Gemini and search keys", if (Keys.has(this, "gemini") && Keys.has(this, "tavily")) "Saved" else "Missing",
+            null) { Dialogs.keys(this) { render() } }
+        agents.line("More API keys", "Add or test", null) { screen(KeysActivity::class.java) }
+        add(agents, 10, 16)
+
+        val voice = section("VOICE & NATURAL INTERACTION")
+        val threshold = prefs.getFloat("wake_word_threshold", 0.30f)
+        val levels = floatArrayOf(0.30f, 0.40f, 0.50f)
+        val choice = if (threshold <= 0.35f) 0 else if (threshold <= 0.45f) 1 else 2
+        voice.line("Wake-word sensitivity", listOf("High", "Balanced", "Low")[choice], null) {
+            choose("Wake-word sensitivity", listOf("High — TV may trigger it", "Balanced", "Low — fewer false starts")) {
+                prefs.edit().putFloat("wake_word_threshold", levels[it]).apply()
+                if (Guardian.running && !WakeWordService.conversing) talk(WakeWordService.ACTION_STANDBY)
+                render()
+            }
+        }
+        voice.flag("Hands-free mode", "hands_free", false, "Keeps listening")
+        voice.flag("Talk-over interruption", "talk_over_v2", false)
+        voice.flag("Listen when app opens", "auto_listen", true)
+        voice.flag("Online speech-to-text", "cloud_hearing", true)
+        voice.flag("Quiet mode", "quiet", false)
+        voice.line("Agent voices", "Choose", null) { agentVoices() }
+        add(voice, 10, 16)
+
+        val look = section("VISION, LOOK & HARDWARE")
+        look.line("Camera vision", "Open", null) { open("VISION") }
         val family = Style.FONTS.firstOrNull { it.second == fontFamily }?.first ?: "Standard"
         val sizeName = Style.SIZES.firstOrNull { it.second == fontScale }?.first ?: "Normal"
         look.line("Font", family, null) {
@@ -1435,81 +1626,30 @@ class HudActivity : Activity() {
                 recreate()
             }
         }
-        val live = prefs.getBoolean("live_scene", true)
-        look.line("Live sky and weather", if (live) "on" else "off", live) {
-            prefs.edit().putBoolean("live_scene", !live).apply()
-            render()
-        }
-        look.line("Agent voices", "choose", null) { agentVoices() }
-        val quick = prefs.getBoolean("fast_search", false)
-        look.line("Fast search (not news or scores)", if (quick) "on" else "off", quick) {
-            prefs.edit().putBoolean("fast_search", !quick).apply()
-            render()
-        }
-        add(look)
+        look.flag("Live sky and weather", "live_scene", true)
+        look.flag("Fast search (not news or scores)", "fast_search", false)
+        add(look, 10, 16)
 
-        val agents = section("Autonomous Agent Permissions & Risk Gate")
-        val auto = Autopilot.on(this)
-        agents.line("Autopilot Mode", if (auto) "ON" else "OFF", auto) { Autopilot.set(this, !auto); render() }
-        agents.flag("Talk-Over Voice Interruption", "talk_over_v2", false)
-        agents.flag("Listen When App Opens", "auto_listen", true)
-        val wakeThresholds = floatArrayOf(0.30f, 0.40f, 0.50f)
-        val wakeOptions = arrayOf(
-            "High — more sensitive; TV may trigger it",
-            "Balanced",
-            "Low — fewer false starts"
-        )
-        val wakeThreshold = prefs.getFloat("wake_word_threshold", 0.30f)
-        val wakeChoice = when {
-            wakeThreshold <= 0.35f -> 0
-            wakeThreshold <= 0.45f -> 1
-            else -> 2
-        }
-        agents.line("Wake-word sensitivity", wakeOptions[wakeChoice].substringBefore(" —"), null) {
-            AlertDialog.Builder(this)
-                .setTitle("Wake-word sensitivity")
-                .setSingleChoiceItems(wakeOptions, wakeChoice) { dialog, selected ->
-                    prefs.edit().putFloat("wake_word_threshold", wakeThresholds[selected]).apply()
-                    dialog.dismiss()
-                    if (Guardian.running && !WakeWordService.conversing) {
-                        talk(WakeWordService.ACTION_STANDBY)
-                    }
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        agents.line("High-Risk Actions", "ALWAYS ASK", null) { show("Audit log", audit()) }
-        add(agents, 10)
+        val safety = section("SECURITY, DATA & PRIVACY")
+        safety.line("Voice lock", if (SpeakerId.enabled(this)) "On" else "Off", null) { voiceLock() }
+        safety.line("High-risk actions", "Always ask", null) { show("Audit log", audit()) }
+        safety.flag("Offline mode", "offline", false)
+        safety.line("Phone permissions", "Background and alerts", null) { Dialogs.permissions(this) }
+        safety.line("Backup memories", "To Downloads", null) { Dialogs.backup(this) }
+        safety.line("Memories", "What I saved", null) { memories() }
+        safety.line("Missions", "Plans and approvals", null) { screen(MissionsActivity::class.java) }
+        safety.line("Activity", "Which model answered", null) { show("Activity", Brain.activity(this).joinToString("\n\n")) }
+        add(safety, 10, 16)
 
-        val system = section("System Automation & Background Service")
-        system.flag("Quiet Mode", "quiet", false)
-        system.flag("Offline Mode", "offline", false)
-        add(system, 10)
-
-        val test = column(text("DIAGNOSTIC TEST: [ RUN SYSTEM CHECK ]", 13f, HudDesign.GREEN, true),
-            text("Mic • Wake word • Web search • SEC feed • Voice • Memory", 10.5f, "#8FA6BA").apply { setPadding(0, u(7), 0, 0) })
-        test.background = shape("#0F2224", "#2B6A58")
-        test.setPadding(u(13), u(12), u(13), u(12))
-        test.setOnClickListener { command("run diagnostics") }
-        add(test, 10)
-        add(row(card("Voice lock", if (SpeakerId.enabled(this)) "On" else "Off", "voiceid") { voiceLock() },
-            card("Phone permissions", "Background and alerts", "shield") { Dialogs.permissions(this) }), 10)
-        add(row(card("Backup memories", "Save to Downloads", "note") { Dialogs.backup(this) },
-            card("Activity", "Which model answered", "clock") {
-                show("Activity", Brain.activity(this).joinToString("\n\n"))
-            }), 10)
-        add(row(card("Missions", "Plans and approvals") { screen(MissionsActivity::class.java) },
-            card("Memories", "What JARVIS saved") { memories() }), 10)
-        add(row(card("Audit log", "Missions and background work") { show("Audit log", audit()) },
-            card("API keys", "Voice, search and AI") { screen(KeysActivity::class.java) }), 10)
-        val online = Brain.prefs(this).getBoolean("cloud_hearing", true)
-        chips((if (online) "Online hearing: on" else "Online hearing: off") to {
-            Brain.prefs(this).edit().putBoolean("cloud_hearing", !online).apply(); render()
-        })
-        chips("Self test" to { command("self test") },
-            "Background check" to { command("background check") }, "Voice log" to { command("voice log") },
-            "Clear chat" to { command("clear chat") })
+        val about = section("ABOUT & TELEMETRY")
+        about.line("Run system check", "${Autopilot.battery(this)}% • ${Autopilot.freeGb(this)} GB free", null) {
+            command("run diagnostics")
+        }
+        about.line("Self test", "", null) { command("self test") }
+        about.line("Background check", "", null) { command("background check") }
+        about.line("Voice log", "", null) { command("voice log") }
+        about.line("Clear chat", "", null) { command("clear chat") }
+        add(about, 10, 16)
     }
 
     private fun speak(words: String, done: () -> Unit = {}) {

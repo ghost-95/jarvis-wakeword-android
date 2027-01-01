@@ -42,6 +42,7 @@ object Ui {
 class OrbImage(context: Context, private val art: Int, private val rings: Boolean = true) : View(context) {
     var level = 0f
     var busy = false
+    var spin = false
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Ui.color(Ui.CYAN) }
 
@@ -70,7 +71,10 @@ class OrbImage(context: Context, private val art: Int, private val rings: Boolea
         val scale = min(width.toFloat() / picture.width, height.toFloat() / picture.height) * pulse
         val w = picture.width * scale
         val h = picture.height * scale
+        canvas.save()
+        if (spin) canvas.rotate((t * 24 % 360).toFloat(), cx, cy)
         canvas.drawBitmap(picture, null, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), paint)
+        canvas.restore()
         postInvalidateDelayed(50)
     }
 }
@@ -220,12 +224,13 @@ class OrbitView(context: Context, private val working: String, private val tap: 
     private class Node(val name: String, val note: String, val art: Int, val angle: Double, val tint: String)
 
     private val nodes = listOf(
-        Node("XAVIER", "Research & Search", R.drawable.orb_xavier, -76.0, "#7F9BFF"),
-        Node("ROCKET", "Coding & Engineering", R.drawable.orb_rocket, -21.0, "#F29A4B"),
-        Node("VISION", "Knowledge & Memory", R.drawable.orb_vision, 38.0, "#4FD9B9"),
-        Node("STRANGE", "Financial Intelligence", R.drawable.orb_strange, 101.0, "#A98BFF"),
-        Node("KAREN", "Data & Assist", R.drawable.orb_karen, 156.0, "#E9C95C"),
-        Node("FRIDAY", "Voice & Comm", R.drawable.orb_friday, 213.0, "#F0648C")
+        Node("XAVIER", "Research & Search", R.drawable.orb_xavier, -90.0, "#7F9BFF"),
+        Node("ROCKET", "Coding & Engineering", R.drawable.orb_rocket, -38.6, "#F29A4B"),
+        Node("FURY", "Security & Operations", R.drawable.orb_fury, 12.8, "#FF6B6B"),
+        Node("VISION", "Vision & Knowledge", R.drawable.orb_vision, 64.2, "#4FD9B9"),
+        Node("STRANGE", "Financial Intelligence", R.drawable.orb_strange, 115.6, "#A98BFF"),
+        Node("KAREN", "Data & Assist", R.drawable.orb_karen, 167.0, "#E9C95C"),
+        Node("FRIDAY", "Voice & Comm", R.drawable.orb_friday, 218.4, "#F0648C")
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val places = HashMap<String, Pair<Float, Float>>()
@@ -264,7 +269,7 @@ class OrbitView(context: Context, private val working: String, private val tap: 
         nodes.forEach { node ->
             paint.color = Ui.color(node.tint)
             paint.alpha = 190
-            val start = (node.angle + sway).toFloat() + 17
+            val start = (node.angle + sway).toFloat() + 15
             c.drawArc(oval, start, 24f, false, paint)
             val end = (start + 24) * PI / 180
             val x = cx + rx * cos(end).toFloat()
