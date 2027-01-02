@@ -11,7 +11,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -505,8 +504,6 @@ class HudActivity : Activity() {
             cornerRadius = u(radius).toFloat()
             setStroke(maxOf(1, u(width)), argb(border))
         }
-
-    private fun glowing(fill: String, accent: String, radius: Number = 12) = LayerDrawable(arrayOf(shape(fill, accent, radius)))
 
     private fun row(vararg views: View, gap: Int = 12) = LinearLayout(this).apply {
         views.forEachIndexed { i, view ->

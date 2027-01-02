@@ -33,7 +33,6 @@ object Autopilot {
     fun on(context: Context) = store(context).getBoolean("on", false)
     fun cycles(context: Context) = store(context).getInt("cycles", 0)
     fun goal(context: Context) = store(context).getString("goal", "").orEmpty()
-    fun setGoal(context: Context, goal: String) = store(context).edit().putString("goal", goal.take(500)).apply()
 
     fun set(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean("on", enabled).apply()

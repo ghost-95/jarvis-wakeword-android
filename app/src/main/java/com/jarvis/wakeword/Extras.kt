@@ -7,8 +7,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Paint
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,6 +15,7 @@ import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import org.json.JSONArray
+import java.io.File
 import java.io.OutputStream
 import java.util.Calendar
 
@@ -151,28 +150,11 @@ object Extras {
         val last = content ?: Brain.log.lastOrNull { it.startsWith("JARVIS: ") }
             ?.removePrefix("JARVIS: ")?.substringBefore('\u0002')
             ?: return "There is no answer to save yet."
-        val document = PdfDocument()
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f }
-        val lines = last.split("\n").flatMap { paragraph ->
-            if (paragraph.isEmpty()) listOf("") else buildList {
-                var rest = paragraph
-                while (rest.isNotEmpty()) {
-                    var count = paint.breakText(rest, true, 515f, null).coerceAtLeast(1)
-                    val space = rest.lastIndexOf(' ', count - 1)
-                    if (count < rest.length && space > 0) count = space + 1
-                    add(rest.take(count))
-                    rest = rest.drop(count)
-                }
-            }
-        }
-        lines.chunked(44).forEachIndexed { number, chunk ->
-            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, number + 1).create())
-            chunk.forEachIndexed { i, line -> page.canvas.drawText(line, 40f, 60f + i * 17, paint) }
-            document.finishPage(page)
-        }
         val name = fileName ?: "jarvis-${System.currentTimeMillis()}.pdf"
-        val saved = download(context, name, "application/pdf") { document.writeTo(it) }
-        document.close()
+        val made = File(context.cacheDir, name)
+        Documents.pdf(last, made)
+        val saved = download(context, name, "application/pdf") { out -> made.inputStream().use { it.copyTo(out) } }
+        made.delete()
         return if (saved) "Saved $name in Downloads." else "I could not save the PDF."
     }
 

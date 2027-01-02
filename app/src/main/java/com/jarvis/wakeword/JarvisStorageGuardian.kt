@@ -230,14 +230,4 @@ object JarvisStorageGuardian {
         showStorageWarning(context)
         showApproval(context)
     }
-
-    fun reviewFolderPath(context: Context): String =
-        reviewFolder(context).absolutePath
-
-    fun reviewItemCount(context: Context): Int {
-        val file = File(reviewFolder(context), "review.jsonl")
-        return runCatching {
-            if (!file.exists()) 0 else file.useLines { it.count() }
-        }.getOrDefault(0)
-    }
 }

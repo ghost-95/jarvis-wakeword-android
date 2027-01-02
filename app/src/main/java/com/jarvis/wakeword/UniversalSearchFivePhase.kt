@@ -49,10 +49,6 @@ class UniversalSearchFivePhase(private val context: Context) {
             size > maxCacheSize
     }
 
-    fun clearCache() {
-        synchronized(cacheLock) { cache.clear() }
-    }
-
     private fun todayDisplay(): String =
         SimpleDateFormat("MMMM d, yyyy", Locale.ENGLISH).format(Date())
 
@@ -332,31 +328,6 @@ class UniversalSearchFivePhase(private val context: Context) {
             category == Category.OTT && !lower.contains("imdb") ->
                 "$base IMDb rating streaming platform"
             else -> base
-        }
-    }
-
-    fun openSource(source: Source) {
-        require(isHttpUrl(source.url)) { "Invalid source URL." }
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(source.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
-
-    fun openMediaSearch(query: String, video: Boolean) {
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val url = if (video) "https://www.youtube.com/results?search_query=$q" else "https://open.spotify.com/search/$q"
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
-    fun formatForAssistant(result: SearchResult): String = buildString {
-        appendLine("${result.category.name.lowercase().replaceFirstChar { it.uppercase() }} search (${result.latencyMs}ms${if (result.cached) ", cached" else ""}): ${result.refinedQuery}")
-        result.answer?.let { appendLine(it) }
-        appendLine("\nSource check: ${result.verification}")
-        result.sources.forEachIndexed { i, s ->
-            appendLine("\n${i + 1}. ${s.title}")
-            s.publishedDate?.let { appendLine("Published: $it") }
-            if (s.snippet.isNotBlank()) appendLine(s.snippet.take(400))
-            appendLine(s.url)
         }
     }
 

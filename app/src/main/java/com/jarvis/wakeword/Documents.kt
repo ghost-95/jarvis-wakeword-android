@@ -37,7 +37,7 @@ object Documents {
         return "Your ${format.label} is ready. It is not saved to your phone yet. Say: open it, share it, save it or discard it."
     }
 
-    private fun pdf(content: String, file: File) {
+    internal fun pdf(content: String, file: File) {
         val document = PdfDocument()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 12f }
         val lines = content.split("\n").flatMap { paragraph ->

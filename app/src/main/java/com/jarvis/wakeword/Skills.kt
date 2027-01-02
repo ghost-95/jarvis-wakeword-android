@@ -202,8 +202,6 @@ object Skills {
 
     // ---------- library ----------
 
-    fun libraryCount(context: Context) = items(context, "library").size
-
     fun add(context: Context, name: String, text: String): String {
         if (text.isBlank()) return "There is no text to save."
         val others = items(context, "library").filter { !it.optString("name").equals(name, true) }
@@ -224,8 +222,6 @@ object Skills {
     }
 
     // ---------- study ----------
-
-    fun cardCount(context: Context) = items(context, "cards").size
 
     private fun study(context: Context, topic: String): String {
         val reply = model(context, "Make 6 study flashcards about: $topic. One per line, exactly: question | answer")
