@@ -344,6 +344,8 @@ Voice output uses Android TTS or the configured Fish Audio provider. Never claim
             val lesson = if (file == null) Teaching.handle(context, message) ?: ProjectNotes.handle(context, message)
                     ?: MemoryCommands.handle(context, message)
                     ?: Care.handle(context, message)
+                    ?: Tracker.handle(context, message)
+                    ?: Repair.handle(context, message)
                     ?: ToolKit.handle(context, message)
                 else Library.handle(context, message, file)
             val portfolio = lesson ?: if (file == null) Portfolios.handle(context, message)
