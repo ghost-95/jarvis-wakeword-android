@@ -334,8 +334,8 @@ class HudActivity : Activity() {
         else registerReceiver(voice, filter)
         if (tab == "VISION") feed?.start()
         main.post(refresh)
-        if (!checking && report != null &&
-            Brain.prefs(this).getBoolean("auto_listen", true) &&
+        // Arm wake-word detection without starting a conversation.
+        if (Brain.prefs(this).getBoolean("auto_listen", true) &&
             !Guardian.running &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ) talk(WakeWordService.ACTION_STANDBY)
@@ -359,7 +359,7 @@ class HudActivity : Activity() {
     }
 
     override fun onDestroy() {
-        Providers.stop()
+        // Closing the screen must not interrupt background voice.
         super.onDestroy()
     }
 
@@ -1747,10 +1747,8 @@ class HudActivity : Activity() {
                 greeting = words
                 bootedAt = SystemClock.elapsedRealtime()
                 render()
-                if (Brain.prefs(this).getBoolean("auto_listen", true) &&
-                    checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                ) talk(WakeWordService.ACTION_STANDBY)
-                speak(words) { standby() }
+                // Stay silent on launch. Listen only for the wake phrase.
+                standby()
                 askPermissions()
             }
         }.start()
