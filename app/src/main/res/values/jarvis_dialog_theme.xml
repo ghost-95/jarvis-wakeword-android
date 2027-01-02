@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="JarvisHudTheme"
+        parent="android:style/Theme.Material.NoActionBar">
+
+        <item name="android:colorAccent">#65DFFF</item>
+        <item name="android:alertDialogTheme">
+            @style/JarvisAlertTheme
+        </item>
+    </style>
+
+    <style name="JarvisAlertTheme"
+        parent="android:style/Theme.Material.Dialog.Alert">
+
+        <item name="android:windowBackground">#142536</item>
+        <item name="android:colorAccent">#65DFFF</item>
+        <item name="android:textColorPrimary">#F1F7FF</item>
+        <item name="android:textColorSecondary">#B3C7D8</item>
+
+        <item name="android:windowMinWidthMajor">85%</item>
+        <item name="android:windowMinWidthMinor">85%</item>
+
+    </style>
+
+</resources>
