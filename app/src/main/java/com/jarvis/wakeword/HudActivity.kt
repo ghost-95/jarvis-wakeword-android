@@ -1580,6 +1580,111 @@ class HudActivity : Activity() {
     }
 
 
+
+    /**
+     * AI Control Centre v1.
+     * Provider preferences only; routing is enabled in a later release.
+     */
+    private fun aiControlCentre() {
+        val prefs = Brain.prefs(this)
+
+        val providers = arrayOf(
+            "Automatic (recommended)",
+            "Gemini",
+            "OpenAI / ChatGPT",
+            "Anthropic Claude",
+            "DeepSeek",
+            "Mistral",
+            "Hermes",
+            "Microsoft Copilot"
+        )
+
+        val ids = arrayOf(
+            "auto",
+            "gemini",
+            "openai",
+            "claude",
+            "deepseek",
+            "mistral",
+            "hermes",
+            "copilot"
+        )
+
+        val saved = prefs.getString("ai_provider", "auto")
+        val selected = ids.indexOf(saved).coerceAtLeast(0)
+
+        val options = arrayOf(
+            "Choose preferred AI",
+            "Manage API keys",
+            "Voice engines",
+            "Integration status"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("JARVIS AI CONTROL CENTRE")
+            .setMessage(
+                "Preferred provider: ${providers[selected]}\\n\\n" +
+                "Jarvis will keep using its existing working AI " +
+                "until new provider connections are enabled."
+            )
+            .setItems(options) { _, choice ->
+                when (choice) {
+                    0 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Preferred AI provider")
+                            .setSingleChoiceItems(
+                                providers,
+                                selected
+                            ) { dialog, which ->
+                                prefs.edit()
+                                    .putString("ai_provider", ids[which])
+                                    .apply()
+                                dialog.dismiss()
+                                aiControlCentre()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+
+                    1 -> {
+                        startActivity(
+                            Intent(this, KeysActivity::class.java)
+                        )
+                    }
+
+                    2 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Voice engines")
+                            .setMessage(
+                                "Current voice system remains active.\\n\\n" +
+                                "Planned integrations:\\n" +
+                                "ElevenLabs\\n" +
+                                "Whisper transcription\\n" +
+                                "Additional voice providers"
+                            )
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+
+                    3 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Integration status")
+                            .setMessage(
+                                "Existing Jarvis AI: unchanged\\n" +
+                                "Preferred provider: saved\\n" +
+                                "Automatic multi-AI routing: planned\\n" +
+                                "New provider APIs: not connected\\n" +
+                                "Wake-word service: unchanged"
+                            )
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun settingsScreen() {
         val prefs = Brain.prefs(this)
         add(text("‹ BACK TO HOME", 14f, Ui.CYAN, true).apply { setOnClickListener { open("HOME") } }, 10, 16)
@@ -1633,6 +1738,12 @@ class HudActivity : Activity() {
         val strong = prefs.getString("smart_model", "gemini-3.8-flash").orEmpty()
         val fast = prefs.getString("model", "gemini-3.5-flash-lite").orEmpty()
         val agents = section("AGENT MATRIX CONFIGURATION")
+        agents.line(
+            "AI Control Centre",
+            "Providers and routing",
+            null
+        ) { aiControlCentre() }
+
         agents.line("Autopilot", if (auto) "Running" else "Off", auto) { Autopilot.set(this, !auto); render() }
         agents.line("Primary reasoning engine", strong, null) { edit("Strong model", "smart_model", strong) }
         agents.line("Fallback model", fast, null) { edit("Fast model", "model", fast) }
