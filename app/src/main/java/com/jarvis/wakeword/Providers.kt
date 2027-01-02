@@ -114,7 +114,7 @@ object Providers {
         val key = Vault.get(context, "fish")
         check(key.isNotBlank()) { "Fish Audio API key is missing." }
 
-        val model = Vault.get(context, "fish_model").ifBlank { "s3-pro" }
+        val model = Vault.get(context, "fish_model").ifBlank { "s2.1-pro-free" }
         val voice = Brain.prefs(context).getString("fish_voice_${Brain.agent.name}", "").orEmpty()
             .ifBlank { Vault.get(context, "fish_voice") }.trim()
 

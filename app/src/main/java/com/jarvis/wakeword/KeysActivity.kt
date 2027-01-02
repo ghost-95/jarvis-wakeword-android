@@ -76,11 +76,11 @@ class KeysActivity : Activity() {
             "keys", "tavily" to "Tavily API key")
 
         section("Voice: Fish Audio",
-            "fish.audio → API Keys. Recommended model: s3-pro. Speech uses API credit. Android TTS remains the automatic fallback.",
+            "fish.audio → API Keys. Model: s2.1-pro-free. Speech uses API credit. Android TTS remains the automatic fallback.",
             "voice",
             "fish" to "Fish Audio API key",
             "fish_voice" to "Voice model ID (optional)",
-            "fish_model" to "Model (default s3-pro; s3-pro-free for fair-use testing)")
+            "fish_model" to "Model (default s2.1-pro-free)")
 
         section("Speech recognition: Vosk Offline",
             "Runs locally on your phone. English and Hindi models download once when first needed. No speech API key or per-request transcription charge.",
