@@ -25,14 +25,14 @@ object Router {
     }
 
     // Used until a service has been timed on this phone
-    private val GUESS = mapOf("groq" to 1500L, "gemini" to 3000L, "openrouter" to 6000L)
+    private val GUESS = mapOf("groq" to 1500L, "gemini" to 3000L, "openrouter" to 6000L, "claude" to 4000L, "openai" to 4500L)
 
     /** [ready] services with a key. A service the user chose by name is the only one used. */
     fun order(selected: String, target: Target, ready: Set<String>, now: Long = System.currentTimeMillis()): List<String> {
         val wanted = when {
             selected in Routing.PROVIDERS -> listOf(selected)
-            target == Target.ADVANCED -> listOf("gemini", "openrouter", "groq")
-            else -> listOf("groq", "gemini", "openrouter")
+            target == Target.ADVANCED -> listOf("claude", "gemini", "openrouter", "openai", "groq")
+            else -> listOf("groq", "gemini", "openrouter", "claude", "openai")
                 .sortedBy { Health.speed(it) ?: GUESS.getValue(it) }
         }
         return Health.order(wanted.filter { it in ready }, now)

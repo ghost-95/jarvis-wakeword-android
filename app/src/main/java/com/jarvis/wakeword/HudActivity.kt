@@ -479,13 +479,14 @@ class HudActivity : Activity() {
         AlertDialog.Builder(this).setTitle(title).setItems(names.toTypedArray()) { _, at -> pick(at) }.show()
     }
 
-    private fun agentVoices() = choose("Fish Audio voice for…", Agents.all.map { it.name }) { at ->
-        val key = "fish_voice_${Agents.all[at].name}"
+    private fun agentVoices() = choose("Fish Audio voice for…", Crew.ROLES.keys.toList()) { at ->
+        val name = Crew.ROLES.keys.toList()[at]
+        val key = "fish_voice_$name"
         val box = EditText(this).apply {
             hint = "Voice ID (blank = main voice)"
             setText(Brain.prefs(this@HudActivity).getString(key, ""))
         }
-        AlertDialog.Builder(this).setTitle(Agents.all[at].name).setView(box).setPositiveButton("Save") { _, _ ->
+        AlertDialog.Builder(this).setTitle(name).setView(box).setPositiveButton("Save") { _, _ ->
             Brain.prefs(this).edit().putString(key, box.text.toString().trim()).apply()
         }.setNegativeButton("Cancel", null).show()
     }
@@ -1173,7 +1174,7 @@ class HudActivity : Activity() {
                 if (!mine) addView(LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     addView(picture(R.drawable.orb_friday), LinearLayout.LayoutParams(u(26), u(26)))
-                    addView(text("J.A.R.V.I.S. (${Brain.agentOf(entry)})", 13f, Ui.TEXT, true),
+                    addView(text(Crew.shown(Brain.agentOf(entry)).let { if (it == Crew.SELF) "J.A.R.V.I.S." else "J.A.R.V.I.S. • $it" }, 13f, Ui.TEXT, true),
                         LinearLayout.LayoutParams(-2, -2).apply { marginStart = u(8) })
                 })
                 addView(text(words, 14f).apply { setTextIsSelectable(true) })
@@ -1588,27 +1589,8 @@ class HudActivity : Activity() {
     private fun aiControlCentre() {
         val prefs = Brain.prefs(this)
 
-        val providers = arrayOf(
-            "Automatic (recommended)",
-            "Gemini",
-            "OpenAI / ChatGPT",
-            "Anthropic Claude",
-            "DeepSeek",
-            "Mistral",
-            "Hermes",
-            "Microsoft Copilot"
-        )
-
-        val ids = arrayOf(
-            "auto",
-            "gemini",
-            "openai",
-            "claude",
-            "deepseek",
-            "mistral",
-            "hermes",
-            "copilot"
-        )
+        val ids = listOf("auto") + Routing.PROVIDERS
+        val providers = ids.map { if (it == "auto") "Automatic (recommended)" else Routing.label(it) }.toTypedArray()
 
         val saved = prefs.getString("ai_provider", "auto")
         val selected = ids.indexOf(saved).coerceAtLeast(0)
@@ -1665,11 +1647,9 @@ class HudActivity : Activity() {
                         AlertDialog.Builder(this)
                             .setTitle("Integration status")
                             .setMessage(
-                                "Existing Jarvis AI: unchanged\\n" +
-                                "Preferred provider: saved\\n" +
-                                "Automatic multi-AI routing: planned\\n" +
-                                "New provider APIs: not connected\\n" +
-                                "Wake-word service: unchanged"
+                                Routing.PROVIDERS.joinToString("\n") {
+                                    Routing.label(it) + ": " + if (it in Keys.ready(this)) "key saved" else "no key"
+                                }
                             )
                             .setPositiveButton("OK", null)
                             .show()

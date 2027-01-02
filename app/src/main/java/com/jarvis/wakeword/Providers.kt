@@ -115,7 +115,7 @@ object Providers {
         check(key.isNotBlank()) { "Fish Audio API key is missing." }
 
         val model = Vault.get(context, "fish_model").ifBlank { "s2.1-pro-free" }
-        val voice = Brain.prefs(context).getString("fish_voice_${Brain.agent.name}", "").orEmpty()
+        val voice = Brain.prefs(context).getString("fish_voice_${Crew.shown(Brain.agent.name)}", "").orEmpty()
             .ifBlank { Vault.get(context, "fish_voice") }.trim()
 
         val body = JSONObject()
@@ -406,6 +406,38 @@ object Providers {
             system, turns
         )
 
+    /** Claude wants the turns to start with the user and to alternate. */
+    fun claudeChat(context: Context, system: String, turns: List<Pair<String, String>>): String {
+        val merged = ArrayList<Pair<String, String>>()
+        turns.forEach { (role, text) ->
+            val who = if (role == "model") "assistant" else "user"
+            if (merged.isEmpty() && who == "assistant") return@forEach
+            if (merged.lastOrNull()?.first == who) merged[merged.lastIndex] = who to merged.last().second + "\n" + text
+            else merged.add(who to text)
+        }
+        val messages = JSONArray()
+        merged.forEach { messages.put(JSONObject().put("role", it.first).put("content", it.second)) }
+        val reply = json(
+            "https://api.anthropic.com/v1/messages",
+            mapOf("x-api-key" to Vault.get(context, "claude"), "anthropic-version" to "2023-06-01"),
+            JSONObject().put("model", Vault.get(context, "claude_model").ifBlank { "claude-haiku-5-5" })
+                .put("max_tokens", 8000).put("system", system).put("messages", messages)
+        )
+        val content = reply.getJSONArray("content")
+        val answer = (0 until content.length()).map { content.getJSONObject(it) }
+            .filter { it.optString("type") == "text" }.joinToString("") { it.optString("text") }.trim()
+        check(answer.isNotEmpty()) { "the model sent an empty reply" }
+        return answer
+    }
+
+    fun openaiChat(context: Context, system: String, turns: List<Pair<String, String>>): String =
+        compatibleChat(
+            context,
+            "https://api.openai.com/v1/chat/completions",
+            "openai", "openai_model", "gpt-6.1-terra",
+            system, turns
+        )
+
     // ---------- images ----------
 
     fun imageReady(context: Context) = Vault.has(context, "cf_token") && Vault.has(context, "cf_account")
@@ -479,6 +511,8 @@ object Providers {
             }
             "github" -> AppBuilder.check(context)
             "brain" -> "PASS: " + chat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
+            "claude" -> "PASS: " + claudeChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
+            "openai_chat" -> "PASS: " + openaiChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "groq" -> "PASS: " + groqChat(context, "Reply briefly.", listOf("user" to "Say OK")).take(80)
             "image" -> "PASS: received a ${image(context, "a blue circle").size / 1000} KB image."
             "market" -> quote(context, if (Vault.has(context, "finnhub")) "AAPL" else "RELIANCE.BSE")

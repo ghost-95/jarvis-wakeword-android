@@ -69,6 +69,16 @@ object DocumentText {
     fun link(message: String): String? =
         Regex("https?://[^\\s<>\"]+", RegexOption.IGNORE_CASE).find(message)?.value?.trimEnd('.', ',', ')', '!', '?')
 
+    /** True when the message is mainly asking about a web page. */
+    fun wantsReading(message: String): Boolean {
+        val address = link(message) ?: return false
+        if ("youtu" in address) return false
+        val rest = message.replace(address, " ").trim()
+        if (Regex("^(?:please )?(?:remember|note|save|yaad|open|play|send|share)\\b", RegexOption.IGNORE_CASE).containsMatchIn(rest)) return false
+        return rest.isEmpty() || Regex("\\b(ana\\w*|tell|summar\\w*|explain|read|check|review|what|about|link|detail\\w*)\\b",
+            RegexOption.IGNORE_CASE).containsMatchIn(rest)
+    }
+
     /** A CSV keeps only table rows when the text holds a table, otherwise one line per row. */
     fun csv(text: String): String {
         val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }

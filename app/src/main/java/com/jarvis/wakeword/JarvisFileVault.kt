@@ -117,7 +117,7 @@ object JarvisFileVault {
                 "html", "htm", "css", "js", "kt",
                 "java", "py", "sh", "yaml", "yml",
                 "log", "sql", "gradle", "properties",
-                "toml", "ini", "rtf"
+                "toml", "ini", "rtf", "patch", "diff", "kts", "c", "cpp", "h", "rs", "go", "swift", "php", "rb", "ts", "tsx", "jsx", "conf"
             )
     }
 }

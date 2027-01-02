@@ -79,8 +79,8 @@ class SceneView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
         if (weather == Style.Weather.CLOUD || weather == Style.Weather.FOG || weather == Style.Weather.STORM) {
-            paint.color = 0x22C8D4E0
-            dots.take(14).forEach { canvas.drawCircle(it[0] * w, it[1] * h * 0.3f, w * 0.14f * it[2], paint) }
+            paint.color = 0x10C8D4E0
+            dots.take(14).forEach { canvas.drawCircle(it[0] * w, it[1] * h * 0.3f, w * 0.05f * it[2], paint) }
         }
         val time = System.currentTimeMillis() % 1_000_000L / 1000f
         when (weather) {

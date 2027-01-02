@@ -29,6 +29,7 @@ object ApiManager {
         ApiProvider("Gemini", ApiCategory.AI, emptyList(), true, "gemini"),
         ApiProvider("Groq", ApiCategory.AI, listOf("groq")),
         ApiProvider("OpenRouter", ApiCategory.AI, listOf("openrouter")),
+        ApiProvider("Claude", ApiCategory.AI, listOf("claude")),
         ApiProvider("Tavily", ApiCategory.SEARCH, emptyList(), true, "tavily"),
         ApiProvider("Fish Audio", ApiCategory.VOICE, listOf("fish")),
         ApiProvider("Vosk Offline", ApiCategory.SPEECH, emptyList(), true),
@@ -117,6 +118,8 @@ object ApiManager {
                     "gemini" -> geminiFallback()
                     "groq" -> Providers.groqChat(context, system, turns)
                     "openrouter" -> Providers.chat(context, system, turns)
+                    "claude" -> Providers.claudeChat(context, system, turns)
+                    "openai" -> Providers.openaiChat(context, system, turns)
                     else -> continue
                 }
                 check(answer.isNotBlank()) { "the service sent an empty reply" }

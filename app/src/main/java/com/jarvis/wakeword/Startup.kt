@@ -160,7 +160,7 @@ object Startup {
             if (back && broken.isEmpty()) ""
             else if (report.problems.isEmpty()) " All systems and agents are working."
             else if (broken.isEmpty()) " Everything essential works, with ${report.problems.size} items limited."
-            else " ${broken.size} items need attention, starting with ${broken.first().name.lowercase()}: ${broken.first().note}."
+            else " ${broken.size} items need attention, starting with ${Crew.shown(broken.first().name).lowercase()}: ${broken.first().note}."
         )
         val events = today(context)
         words.append(Greet.events(events.size, events.firstOrNull().orEmpty().replace("  ", ", ")))

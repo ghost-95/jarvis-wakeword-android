@@ -3,13 +3,15 @@ package com.jarvis.wakeword
 /** Which AI service may get a request and its files. Plain Kotlin, so it can be tested. */
 object Routing {
 
-    val PROVIDERS = listOf("gemini", "groq", "openrouter")
+    val PROVIDERS = listOf("gemini", "groq", "openrouter", "claude", "openai")
     const val MAX_FILES = 20
     const val MAX_BYTES = 2L * 1024 * 1024 * 1024
 
-    private fun label(provider: String) = when (provider) {
+    fun label(provider: String) = when (provider) {
         "gemini" -> "Gemini"
         "groq" -> "Groq"
+        "claude" -> "Claude"
+        "openai" -> "OpenAI"
         else -> "OpenRouter"
     }
 
@@ -19,9 +21,9 @@ object Routing {
     fun order(selected: String, quick: Boolean, complex: Boolean, ready: Set<String>): List<String> {
         val wanted = when {
             selected in PROVIDERS -> listOf(selected)
-            quick -> listOf("groq", "gemini", "openrouter")
-            complex -> listOf("openrouter", "gemini", "groq")
-            else -> listOf("gemini", "groq", "openrouter")
+            quick -> listOf("groq", "gemini", "openrouter", "openai", "claude")
+            complex -> listOf("claude", "openrouter", "gemini", "openai", "groq")
+            else -> listOf("gemini", "groq", "openrouter", "claude", "openai")
         }
         return wanted.filter { it in ready }
     }
@@ -31,7 +33,7 @@ object Routing {
         ready.any { allows(selected, it) } -> null
         selected in PROVIDERS -> "You chose ${label(selected)}, but it has no working key. " +
             "Add the key, or set the AI provider to Auto."
-        else -> "Please add a Gemini, Groq or OpenRouter key in Settings."
+        else -> "Please add a Gemini, Groq, OpenRouter, Claude or OpenAI key in Settings."
     }
 
     class Item(val name: String, val mime: String, val hasText: Boolean, val bytes: Long)

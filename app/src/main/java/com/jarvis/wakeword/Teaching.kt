@@ -34,7 +34,7 @@ object Teaching {
         val skills = SkillFactory.installed(context).joinToString("; ") {
             "say \"${it.optString("trigger")}\" for ${it.optString("description")}"
         }
-        return "\nYou are answering as the ${agent.name} agent. Answer only what was asked, in your own area, " +
+        return "\nYou are answering as the ${Crew.shown(agent.name)} agent. Answer only what was asked, in your own area, " +
             "without speaking for the other agents." +
             (if (skills.isEmpty()) "" else "\nSkills all agents share: $skills") +
             Lessons.forAgent(all(context), agent.name)

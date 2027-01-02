@@ -32,5 +32,7 @@ object Keys {
         if (has(context, "gemini")) add("gemini")
         if (Providers.groqReady(context)) add("groq")
         if (Providers.brainReady(context)) add("openrouter")
+        if (Vault.has(context, "claude")) add("claude")
+        if (Vault.has(context, "openai")) add("openai")
     }
 }

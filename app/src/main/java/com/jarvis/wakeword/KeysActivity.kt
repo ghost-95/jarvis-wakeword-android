@@ -67,6 +67,12 @@ class KeysActivity : Activity() {
         section("Brain: Groq", "console.groq.com → API Keys. Default model: openai/gpt-oss-20b.",
             "groq", "groq" to "Groq API key", "groq_model" to "Model (blank = openai/gpt-oss-20b)")
 
+        section("Harder reasoning: Claude (paid)", "console.anthropic.com → API Keys. Billed by use.",
+            "claude", "claude" to "Claude API key", "claude_model" to "Model (blank = claude-haiku-5-5)")
+
+        section("Extra brain: OpenAI (paid)", "platform.openai.com → API keys. Billed by use.",
+            "openai_chat", "openai" to "OpenAI API key", "openai_model" to "Model (blank = gpt-6.1-terra)")
+
         section("Core AI: Gemini",
             "Google AI Studio → API keys. Used for Gemini chat and file analysis.",
             "keys", "gemini" to "Gemini API key")
@@ -92,21 +98,25 @@ class KeysActivity : Activity() {
                 "groq" -> "GROQ"
                 "openrouter" -> "OPENROUTER"
                 "gemini" -> "GEMINI"
+                "claude" -> "CLAUDE"
+                "openai" -> "OPENAI"
                 else -> "AUTOMATIC"
             },
             HudDesign.CYAN
         ) {
-            val choices = arrayOf("Automatic", "Gemini", "Groq", "OpenRouter")
+            val choices = arrayOf("Automatic", "Gemini", "Groq", "OpenRouter", "Claude", "OpenAI")
             val current = when (Brain.prefs(this).getString("ai_provider", "auto")) {
                 "gemini" -> 1
                 "groq" -> 2
                 "openrouter" -> 3
+                "claude" -> 4
+                "openai" -> 5
                 else -> 0
             }
             AlertDialog.Builder(this)
                 .setTitle("Choose JARVIS AI provider")
                 .setSingleChoiceItems(choices, current) { dialog, which ->
-                    val provider = arrayOf("auto", "gemini", "groq", "openrouter")[which]
+                    val provider = arrayOf("auto", "gemini", "groq", "openrouter", "claude", "openai")[which]
                     Brain.prefs(this).edit().putString("ai_provider", provider).apply()
                     dialog.dismiss()
                     render()
