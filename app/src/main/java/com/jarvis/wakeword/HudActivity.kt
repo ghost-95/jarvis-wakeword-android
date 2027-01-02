@@ -1621,12 +1621,7 @@ class HudActivity : Activity() {
         )
 
         AlertDialog.Builder(this)
-            .setTitle("JARVIS AI CONTROL CENTRE")
-            .setMessage(
-                "Preferred provider: ${providers[selected]}\\n\\n" +
-                "Jarvis will keep using its existing working AI " +
-                "until new provider connections are enabled."
-            )
+            .setTitle("AI CONTROL CENTRE - ${providers[selected]}")
             .setItems(options) { _, choice ->
                 when (choice) {
                     0 -> {
