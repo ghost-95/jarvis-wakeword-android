@@ -377,6 +377,7 @@ class HudActivity : Activity() {
             "SECURITY", "VORTEX" -> "SETTINGS"
             "MISSIONS" -> return screen(MissionsActivity::class.java)
             "GRAPH" -> return screen(GraphActivity::class.java)
+            "AI_CENTRE" -> "AI_CENTRE"
             "HOME", "AGENTS", "TALK", "FINANCE", "SYSTEM", "VISION", "SETTINGS", "SPORTS" -> name
             else -> if (name.startsWith("AGENT:")) name else "AGENTS"
         }
@@ -753,7 +754,7 @@ class HudActivity : Activity() {
     private fun drawTabs() {
         tabs.removeAllViews()
         val selected = if (tab in listOf("HOME", "AGENTS", "TALK", "FINANCE", "SYSTEM")) tab
-            else if (tab == "VISION" || tab.startsWith("AGENT:")) "AGENTS" else if (tab == "SETTINGS") "SYSTEM" else "HOME"
+            else if (tab == "VISION" || tab.startsWith("AGENT:")) "AGENTS" else if (tab == "SETTINGS" || tab == "AI_CENTRE") "SYSTEM" else "HOME"
         listOf("HOME" to "Home", "AGENTS" to "Agents", "TALK" to "Talk", "FINANCE" to "Finance", "SYSTEM" to "System")
             .forEach { (name, label) ->
                 val on = name == selected
@@ -821,6 +822,7 @@ class HudActivity : Activity() {
                 else "VOICE & CHAT • ${voiceState.uppercase()}"
             "FINANCE" -> "FINANCE • STRANGE ACTIVE • MARKET INTELLIGENCE"
             "SYSTEM" -> "SYSTEM • DIAGNOSTICS & HARDWARE TELEMETRY"
+            "AI_CENTRE" -> "AI PROVIDERS • CONTROL CENTRE"
             "VISION" -> "VISION • CAMERA & OBJECT RECOGNITION"
             "SPORTS" -> "SPORTS • LIVE SCORES"
             else -> if (tab.startsWith("AGENT:")) "AGENT VIEW • ${tab.removePrefix("AGENT:")} ACTIVE" else "SYSTEM SETTINGS"
@@ -840,6 +842,7 @@ class HudActivity : Activity() {
             "SYSTEM" -> system()
             "VISION" -> vision()
             "SPORTS" -> sportsScreen()
+            "AI_CENTRE" -> aiCentreScreen()
             else -> if (tab.startsWith("AGENT:")) agentPage(tab.removePrefix("AGENT:")) else settingsScreen()
         }
         if (tab != "TALK") scroll.post { scroll.scrollTo(0, y) }
@@ -1586,78 +1589,176 @@ class HudActivity : Activity() {
      * AI Control Centre v1.
      * Provider preferences only; routing is enabled in a later release.
      */
+
     private fun aiControlCentre() {
+        open("AI_CENTRE")
+    }
+
+    private fun aiCentreScreen() {
         val prefs = Brain.prefs(this)
+        val selected = prefs.getString("ai_provider", "auto") ?: "auto"
+        val ready = Keys.ready(this)
 
-        val ids = listOf("auto") + Routing.PROVIDERS
-        val providers = ids.map { if (it == "auto") "Automatic (recommended)" else Routing.label(it) }.toTypedArray()
-
-        val saved = prefs.getString("ai_provider", "auto")
-        val selected = ids.indexOf(saved).coerceAtLeast(0)
-
-        val options = arrayOf(
-            "Choose preferred AI",
-            "Manage API keys",
-            "Voice engines",
-            "Integration status"
+        add(
+            text("‹ BACK TO SETTINGS", 14f, Ui.CYAN, true).apply {
+                setPadding(u(4), u(12), u(4), u(12))
+                setOnClickListener { open("SETTINGS") }
+            },
+            10
         )
 
-        AlertDialog.Builder(this)
-            .setTitle("AI CONTROL CENTRE - ${providers[selected]}")
-            .setItems(options) { _, choice ->
-                when (choice) {
-                    0 -> {
-                        AlertDialog.Builder(this)
-                            .setTitle("Preferred AI provider")
-                            .setSingleChoiceItems(
-                                providers,
-                                selected
-                            ) { dialog, which ->
-                                prefs.edit()
-                                    .putString("ai_provider", ids[which])
-                                    .apply()
-                                dialog.dismiss()
-                                aiControlCentre()
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
-                    }
+        heading(
+            "AI Control Centre",
+            "Manage your preferred intelligence providers."
+        )
 
-                    1 -> {
-                        startActivity(
-                            Intent(this, KeysActivity::class.java)
-                        )
-                    }
+        val overview = panel("J.A.R.V.I.S. INTELLIGENCE CORE")
 
-                    2 -> {
-                        AlertDialog.Builder(this)
-                            .setTitle("Voice engines")
-                            .setMessage(
-                                "Current voice system remains active.\\n\\n" +
-                                "Planned integrations:\\n" +
-                                "ElevenLabs\\n" +
-                                "Whisper transcription\\n" +
-                                "Additional voice providers"
-                            )
-                            .setPositiveButton("OK", null)
-                            .show()
-                    }
+        overview.addView(
+            text("PREFERRED PROVIDER", 11f, Ui.MUTED, true)
+        )
 
-                    3 -> {
-                        AlertDialog.Builder(this)
-                            .setTitle("Integration status")
-                            .setMessage(
-                                Routing.PROVIDERS.joinToString("\n") {
-                                    Routing.label(it) + ": " + if (it in Keys.ready(this)) "key saved" else "no key"
-                                }
-                            )
-                            .setPositiveButton("OK", null)
-                            .show()
-                    }
-                }
+        overview.addView(
+            text(
+                if (selected == "auto") "Automatic"
+                else Routing.label(selected),
+                22f,
+                Ui.CYAN,
+                true
+            ).apply {
+                setPadding(0, u(8), 0, u(8))
             }
-            .setNegativeButton("Close", null)
-            .show()
+        )
+
+        overview.addView(
+            text(
+                "Provider selection is saved locally. " +
+                "Actual availability depends on the configured " +
+                "API and routing support.",
+                13f,
+                Ui.MUTED
+            )
+        )
+
+        add(overview, 14)
+
+        add(
+            text("AVAILABLE PROVIDER SETTINGS", 14f, Ui.CYAN, true),
+            22
+        )
+
+        val ids = listOf("auto") + Routing.PROVIDERS
+
+        ids.forEach { id ->
+            val label = if (id == "auto")
+                "Automatic selection"
+            else Routing.label(id)
+
+            val chosen = selected == id
+
+            val status = when {
+                id == "auto" -> "Uses configured routing"
+                id in ready -> "API key saved"
+                else -> "No API key detected"
+            }
+
+            val box = panel()
+
+            if (chosen) {
+                box.background = shape(
+                    "#173747",
+                    "#65DFFF",
+                    14,
+                    2f
+                )
+            }
+
+            val top = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val labels = column(
+                text(label, 16f, Ui.TEXT, true),
+                text(
+                    status,
+                    12f,
+                    if (id in ready) Ui.GREEN else Ui.MUTED
+                )
+            )
+
+            top.addView(
+                labels,
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+
+            top.addView(
+                text(
+                    if (chosen) "SELECTED" else "SELECT",
+                    12f,
+                    Ui.CYAN,
+                    true
+                ).apply {
+                    setPadding(u(8), u(8), u(8), u(8))
+                }
+            )
+
+            box.addView(top)
+
+            box.setOnClickListener {
+                prefs.edit()
+                    .putString("ai_provider", id)
+                    .apply()
+                render()
+            }
+
+            add(box, 10)
+        }
+
+        val tools = panel("PROVIDER MANAGEMENT")
+
+        tools.addView(
+            button("Manage API keys") {
+                startActivity(
+                    Intent(this, KeysActivity::class.java)
+                )
+            }
+        )
+
+        tools.addView(
+            text(
+                "A saved API key does not guarantee that " +
+                "the provider is connected or responding.",
+                12f,
+                Ui.MUTED
+            ).apply {
+                setPadding(0, u(12), 0, 0)
+            }
+        )
+
+        add(tools, 18)
+
+        val voice = panel("VOICE INTELLIGENCE")
+
+        voice.addView(
+            text(
+                "Current speech and wake-word systems remain unchanged.",
+                13f,
+                Ui.TEXT
+            )
+        )
+
+        voice.addView(
+            text(
+                "Future integrations: ElevenLabs, Whisper " +
+                "and additional speech providers.",
+                12f,
+                Ui.MUTED
+            ).apply {
+                setPadding(0, u(8), 0, 0)
+            }
+        )
+
+        add(voice, 12)
     }
 
     private fun settingsScreen() {
