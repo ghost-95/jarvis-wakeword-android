@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 object PageReader {
     private const val MOST = 300_000
 
-    private fun read(address: String, query: String): String {
+    private fun read(address: String, query: String, limit: Int = 1500): String {
         var url = URL(address)
         // Redirects are followed by hand, so each address is checked
         repeat(3) {
@@ -26,7 +26,8 @@ object PageReader {
                     url = URL(url, connection.getHeaderField("Location") ?: return "")
                     return@repeat
                 }
-                if (code != 200 || connection.contentType?.contains("html") != true) return ""
+                val type = connection.contentType.orEmpty()
+                if (code != 200 || ("html" !in type && !type.startsWith("text/"))) return ""
                 val html = StringBuilder()
                 connection.inputStream.bufferedReader().use { input ->
                     val block = CharArray(8192)
@@ -37,13 +38,17 @@ object PageReader {
                         html.append(block, 0, count)
                     }
                 }
-                return PageText.relevant(html.toString(), query)
+                return PageText.relevant(html.toString(), query, limit)
             } finally {
                 connection.disconnect()
             }
         }
         return ""
     }
+
+    /** The readable text of one link the user gave. */
+    fun open(address: String): String =
+        runCatching { read(address.replaceFirst("http://", "https://"), "", 20_000) }.getOrDefault("")
 
     /** Page text for up to three addresses, read at the same time. Missing ones are left out. */
     fun best(addresses: List<String>, query: String): Map<String, String> {

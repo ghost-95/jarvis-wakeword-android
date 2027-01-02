@@ -55,7 +55,7 @@ object More {
             val bill = "INVOICE\n${prefs.getString("brand", "")}\nDate: $today\n\n" +
                 "Billed to: ${it.groupValues[1]}\nItem: ${it.groupValues[3]}\n\n" +
                 "Total: Rs ${it.groupValues[2]}"
-            return "BUSINESS" to Extras.pdf(context, bill)
+            return "BUSINESS" to Documents.make(context, bill)
         }
         match("(?:show )?(?:monthly |sales )chart")?.let { return "BUSINESS" to chart(context) }
         match("(?:set )?(?:my )?brand(?: name)?(?: is| to)? (.+)")?.let {

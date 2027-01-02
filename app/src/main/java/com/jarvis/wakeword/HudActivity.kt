@@ -424,6 +424,7 @@ class HudActivity : Activity() {
                 if (!isDestroyed) {
                     render()
                     speak(answer)
+                    if (Documents.takeAsk()) documentChoices()
                 }
             }
         }.start()
@@ -453,6 +454,14 @@ class HudActivity : Activity() {
             if (selectedFiles.size == 1) Brain.reply(applicationContext, question, selectedFiles.first())
             else Brain.replyFiles(applicationContext, question, selectedFiles)
         }
+    }
+
+    private fun documentChoices() {
+        val choices = DocumentText.Choice.values()
+        AlertDialog.Builder(this).setTitle(Documents.pending() ?: return)
+            .setItems(arrayOf("Open", "Share", "Save to Downloads", "Discard")) { _, at ->
+                android.widget.Toast.makeText(this, Documents.act(this, choices[at]), android.widget.Toast.LENGTH_LONG).show()
+            }.show()
     }
 
     // ---------- sizes, text and cards, measured on the design images ----------
@@ -1200,6 +1209,18 @@ class HudActivity : Activity() {
         }
     }
 
+    private fun removeHolding() {
+        val all = Portfolios.all(this)
+        if (all.isEmpty()) return choose("Your portfolio is empty", emptyList()) {}
+        choose("Delete which holding?", all.map { "${it.name} (${it.kind.label})" }) { at ->
+            AlertDialog.Builder(this).setMessage("Delete ${all[at].name} from your portfolio?")
+                .setPositiveButton("Delete") { _, _ ->
+                    Portfolios.remove(this, all[at])
+                    render()
+                }.setNegativeButton("Keep", null).show()
+        }
+    }
+
     private fun finance() {
         val prices = feed("coins", coins, 120_000) {
             val json = JSONObject(get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum" +
@@ -1247,7 +1268,7 @@ class HudActivity : Activity() {
         owned.addView(buttons(button("Add holding") { fill("add ") }, button("Import CSV") {
             fill("import portfolio")
             addMenu()
-        }).apply { setPadding(0, u(10), 0, 0) })
+        }, button("Delete holding", Ui.RED) { removeHolding() }).apply { setPadding(0, u(10), 0, 0) })
         add(owned)
 
         val flow = panel("Resource Flow & Budget")

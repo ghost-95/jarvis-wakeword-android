@@ -19,6 +19,9 @@ object Portfolios {
     private fun save(context: Context, all: List<Portfolio.Holding>) =
         Brain.prefs(context).edit().putString("portfolio", Portfolio.write(all)).apply()
 
+    fun remove(context: Context, holding: Portfolio.Holding) =
+        save(context, all(context).filter { it != holding })
+
     /** An answer for a portfolio command, or null if the message is something else. */
     fun handle(context: Context, message: String): String? {
         if (Portfolio.wantsSummary(message)) return summary(context)
